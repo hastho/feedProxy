@@ -66,10 +66,8 @@ export class FeedSniffer
   }
 
   // entries are matched by host name (sub domains included), entries with a path by prefix
-  checkHintTable(url)
+  findHint(url)
   {
-    tools.cLog('checking the hint table for', url);
-
     const strip = (u) => u.trim().replace(/^[a-z]+:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, '').toLowerCase();
     const target = strip(url);
     const targetHost = target.split(/[/?#]/)[0];
@@ -84,12 +82,50 @@ export class FeedSniffer
         ? (targetHost === entry || targetHost.endsWith('.' + entry))
         : target.startsWith(entry);
 
-      if (match)
-      {
-        this.feeds.push(elem.feedUrl);
-        break;
-      }
+      if (match) return elem;
     }
+    return null;
+  }
+
+  // "{path}" in a feed URL is replaced by the path of the requested page, without trailing slash
+  // (empty on the home page), e.g. https://www.tagesschau.de{path}/index~rss2.xml
+  static expandFeedUrl(feedUrl, url)
+  {
+    if (!feedUrl.includes('{path}')) return feedUrl;
+    const path = new URL(url).pathname.replace(/\/+$/, '');
+    return feedUrl.split('{path}').join(path);
+  }
+
+  // section pages are paths without a file name, like /inland or /inland/ - not articles like /inland/x-100.html
+  static isSectionUrl(url)
+  {
+    const u = new URL(url);
+    const lastSegment = u.pathname.replace(/\/+$/, '').split('/').pop();
+    return !u.search && !lastSegment.includes('.');
+  }
+
+  checkHintTable(url)
+  {
+    tools.cLog('checking the hint table for', url);
+
+    const elem = this.findHint(url);
+    if (elem)
+    {
+      this.feeds.push(FeedSniffer.expandFeedUrl(elem.feedUrl, url));
+    }
+  }
+
+  // feed for a section page (not the home page), only from hint table entries with "{path}"
+  sectionFeed()
+  {
+    if (!FeedSniffer.isSectionUrl(this.url)) return null;
+
+    const elem = this.findHint(this.url);
+    if (elem && elem.feedUrl.includes('{path}'))
+    {
+      return FeedSniffer.expandFeedUrl(elem.feedUrl, this.url);
+    }
+    return null;
   }
 
 }

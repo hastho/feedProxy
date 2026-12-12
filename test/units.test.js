@@ -45,6 +45,21 @@ test('hint table matches by host, not by substring', async () =>
   assert.deepEqual(sniff('https://geos-infobase.de/WBB_317/index.php'), ['https://ib/feed']);
 });
 
+test('section feeds from hint table entries with {path}', () =>
+{
+  const table = new TsvImp().fromTSV('service,url,feedUrl\nTS,tagesschau.de,https://www.tagesschau.de{path}/index~rss2.xml\nWelt,welt.de,https://welt/feed\n');
+  const section = (url) => new FeedSniffer(url, null, table).sectionFeed();
+  const home = (url) => { const s = new FeedSniffer(url, null, table); s.checkHintTable(url); return s.feeds; };
+
+  assert.deepEqual(home('https://www.tagesschau.de'), ['https://www.tagesschau.de/index~rss2.xml']);
+  assert.equal(section('https://www.tagesschau.de/inland/'), 'https://www.tagesschau.de/inland/index~rss2.xml');
+  assert.equal(section('https://www.tagesschau.de/ausland/europa/'), 'https://www.tagesschau.de/ausland/europa/index~rss2.xml');
+  assert.equal(section('https://www.tagesschau.de/inland/meldung-100.html'), null); // article
+  assert.equal(section('https://www.tagesschau.de/ausland'), 'https://www.tagesschau.de/ausland/index~rss2.xml'); // no slash
+  assert.equal(section('https://www.tagesschau.de/inland/?x=1'), null);
+  assert.equal(section('https://www.welt.de/politik/'), null); // fixed feed URLs are for the home page only
+});
+
 test('feed links in the DOM are resolved, broken ones ignored', () =>
 {
   const doc = new JSDOM('<link rel="alternate" type="application/rss+xml" href="feed.xml"><link type="application/rss+xml">').window.document;

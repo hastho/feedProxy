@@ -121,23 +121,48 @@ export class ControlC
 
   async indexAsFeedC(req, res, pl)
   {
-    if ((pl.url == pl.tld) && this.isHTML(pl) && this.canDowncycle(pl))
+    // pages opened from a feed list (lA) are articles, never feeds
+    if (this.isHTML(pl) && this.canDowncycle(pl) && (pl.feedProxy != 'lA'))
     {
       try
       {
         const doc = pl.dom ? pl.dom.window.document : null;
-        const feeds = await new FeedSniffer(pl.url, doc, this.rssHintTable).get();
+        const sniffer = new FeedSniffer(pl.url, doc, this.rssHintTable);
+        let feeds = [];
+
+        if (pl.url == pl.tld)
+        {
+          feeds = await sniffer.get();
+        }
+        else
+        {
+          // check the requested URL and the one after redirects (e.g. /inland/ -> /inland or vice versa)
+          let sectionFeed = sniffer.sectionFeed();
+          if (!sectionFeed && pl.finalUrl && (new URL(pl.finalUrl).host == new URL(pl.url).host))
+          {
+            sectionFeed = new FeedSniffer(pl.finalUrl, doc, this.rssHintTable).sectionFeed();
+          }
+          if (sectionFeed) feeds = [sectionFeed];
+        }
 
         if (feeds.length > 0)
         {
-          console.log('processing top level domain as feed', pl.url);
           console.log('feeds found', pl.url, feeds);
 
           const feed = await new FeedReader().get(feeds[0]);
+          // a feed with hardly any usable entries (e.g. a site index feed) is worse than the page itself
+          const minEntries = (this.prefs.feedMinEntries !== undefined) ? this.prefs.feedMinEntries : 3;
+          const usable = feed.entries.filter(e => e.title && e.link).length;
+          if ((usable == 0) || (usable < minEntries))
+          {
+            console.log('feed has only ' + usable + ' usable entries, using the page instead', feeds[0]);
+            return false;
+          }
 
-          console.log('feed read successfully');
+          console.log('processing page as feed', pl.url);
           tools.cLog(feed);
 
+          if (!feed.title && pl.meta && pl.meta.title) feed.title = pl.meta.title;
           const html = new FeedV(this.prefs).draw(feed);
           tools.cLog(html);
 
@@ -148,7 +173,7 @@ export class ControlC
       }
       catch(err)
       {
-        console.log(err);
+        console.log('no usable feed', pl.url, err.message);
       }
     }
 
@@ -164,7 +189,9 @@ export class ControlC
       {
         const ds = new Downcycler(pl.finalUrl, pl.dom.window.document, this.prefs);
 
-        if (((pl.feedProxy == 'lA') || ds.isArticle()) && this.canDowncycle(pl))
+        // the home page is an index, not an article: the stripped page keeps its navigation
+        const isHome = (pl.url == pl.tld);
+        if (((pl.feedProxy == 'lA') || (!isHome && ds.isArticle())) && this.canDowncycle(pl))
         {
           console.log('processing request as downcycled article', pl.url);
 
@@ -214,7 +241,7 @@ export class ControlC
 
           // too big: the article view is the better choice, if there is an article at all
           // (readability on non-article pages is slow and gives junk, so check first)
-          if (!pl.articleTried && ds.isArticle())
+          if (!pl.articleTried && (pl.url != pl.tld) && ds.isArticle())
           {
             try
             {

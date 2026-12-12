@@ -6,15 +6,19 @@ import net                     from 'node:net';
 import { spawn }               from 'node:child_process';
 import { fileURLToPath }       from 'node:url';
 import sharp                   from 'sharp';
+import fs                      from 'node:fs';
+import os                      from 'node:os';
+import path                    from 'node:path';
 
 const appDir = fileURLToPath(new URL('..', import.meta.url));
-let upstream, retroUpstream, proxy, upPort, retroPort, proxyPort, pngBuf, gifBuf;
+let upstream, retroUpstream, secUpstream, proxy, upPort, retroPort, secPort, proxyPort, pngBuf, gifBuf, homeDir;
 
 const para = '<p>' + 'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor. '.repeat(8) + '</p>';
 const pages = {
   '/': '<!DOCTYPE html><html><head><title>Home</title><link rel="alternate" type="application/rss+xml" href="/feed.xml"></head><body>Home</body></html>',
   '/feed.xml': '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Test Feed</title><link>http://x/</link><description>D</description>' +
-               '<item><title>Erste Meldung äöü</title><link>http://x/1</link><description>Hallo &amp; tschüß</description></item></channel></rss>',
+               '<item><title>Erste Meldung äöü</title><link>http://x/1</link><description>Hallo &amp; tschüß</description></item>' +
+               '<item><title>Zweite</title><link>http://x/2</link></item><item><title>Dritte</title><link>http://x/3</link></item></channel></rss>',
   '/article': '<!DOCTYPE html><html><head><title>Article</title><meta property="og:image" content="/img.png"></head><body><nav>menu</nav><article><h1>Big news</h1>' +
               para.repeat(6) + '<img src="/img.png" width="2000"></article><script>x()</script></body></html>',
   '/page': '<!DOCTYPE html><html><head><title>Page</title></head><body><div class="c"><p>short</p><script>x()</script></div></body></html>'
@@ -89,7 +93,32 @@ before(async () =>
   });
   await new Promise(r => retroUpstream.listen(retroPort, '127.0.0.1', r));
 
-  proxy = spawn(process.execPath, ['App.js', String(proxyPort)], { cwd: appDir, stdio: ['ignore', 'pipe', 'inherit'] });
+  // third site: sections with their own feeds, known only via the hint table ({path} pattern)
+  secPort = await freePort();
+  const secFeed = (title) => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>' + title + '</title><link>http://x/</link>' +
+    [1, 2, 3].map(i => '<item><title>Item ' + i + ' of ' + title + '</title><link>http://x/' + i + '</link></item>').join('') + '</channel></rss>';
+  secUpstream = http.createServer((req, res) =>
+  {
+    const html = (body) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end('<!DOCTYPE html><html><head><title>S</title></head><body>' + body + '</body></html>'); };
+    if (req.url === '/index~rss2.xml') { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end(secFeed('Home Feed')); }
+    if (req.url === '/inland/index~rss2.xml') { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end(secFeed('Inland Feed')); }
+    if (req.url === '/inland/') { res.writeHead(301, { Location: '/inland' }); return res.end(); } // like tagesschau.de
+    if (req.url.startsWith('/inland')) return html('<p>inland section page ' + req.url + '</p>');
+    if (req.url.startsWith('/nofeed/')) return html('<p>section without feed</p>');
+    if (req.url === '/thin/index~rss2.xml') { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end('<?xml version="1.0"?><rss version="2.0"><channel><title>Thin</title><item><title></title><link>http://x/a</link></item><item><title>About</title><link>http://x/b</link></item></channel></rss>'); }
+    if (req.url.startsWith('/thin/')) return html('<p>thin section page</p>');
+    res.writeHead(404, { 'Content-Type': 'text/html' });
+    res.end('nope');
+  });
+  await new Promise(r => secUpstream.listen(secPort, '127.0.0.1', r));
+
+  // own HOME with a hint table, so the proxy uses it instead of config/feedProxySheet.csv
+  homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'feedproxy-test-'));
+  fs.mkdirSync(path.join(homeDir, '.feedProxy'));
+  fs.writeFileSync(path.join(homeDir, '.feedProxy', 'feedProxySheet.csv'),
+    'service,url,feedUrl\nSections,127.0.0.1:' + secPort + ',http://127.0.0.1:' + secPort + '{path}/index~rss2.xml\n');
+
+  proxy = spawn(process.execPath, ['App.js', String(proxyPort)], { cwd: appDir, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, HOME: homeDir } });
   await new Promise((resolve, reject) =>
   {
     proxy.stdout.on('data', d => { if (String(d).includes('waiting for requests')) resolve(); });
@@ -102,6 +131,8 @@ after(() =>
   proxy?.kill();
   upstream?.close();
   retroUpstream?.close();
+  secUpstream?.close();
+  if (homeDir) fs.rmSync(homeDir, { recursive: true, force: true });
 });
 
 test('domain index is rendered from its RSS feed', async () =>
@@ -143,6 +174,23 @@ test('too big retro pages are downcycled instead of passed through', async () =>
   assert.ok(body.length <= 256 * 1024, 'too big: ' + body.length);
   assert.doesNotMatch(html, /DTD HTML 3.2 Final/); // not the original page
   assert.match(html, /Item number 0</);
+});
+
+test('section pages use their own feed from the hint table', async () =>
+{
+  assert.match((await proxyGet('/', secPort)).body.toString(), /<h1>Home Feed<\/h1>/);
+  assert.match((await proxyGet('/inland/', secPort)).body.toString(), /<h1>Inland Feed<\/h1>/);
+  assert.match((await proxyGet('/inland', secPort)).body.toString(), /<h1>Inland Feed<\/h1>/); // redirect target
+
+  const article = (await proxyGet('/inland/meldung-100.html', secPort)).body.toString();
+  assert.match(article, /inland section page/);
+  assert.doesNotMatch(article, /Inland Feed/);
+
+  const linked = (await proxyGet('/inland/?feedProxy=lA', secPort)).body.toString(); // opened from a feed list
+  assert.doesNotMatch(linked, /Inland Feed/);
+
+  assert.match((await proxyGet('/nofeed/', secPort)).body.toString(), /section without feed/); // feed 404: normal page
+  assert.match((await proxyGet('/thin/', secPort)).body.toString(), /thin section page/); // too few usable entries: normal page
 });
 
 test('article page is reduced with readability', async () =>
