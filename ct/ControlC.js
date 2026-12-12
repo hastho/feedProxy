@@ -50,8 +50,15 @@ export class ControlC
     return (pl.html !== undefined) && pl.mimeType && pl.mimeType.includes('text/html');
   }
 
+  // pages made for retro browsers are passed through as they are (no feed, no article view, no stripping)
+  isRetroPage(pl)
+  {
+    return (this.prefs.passthroughRetroPages !== false) && !!(pl.meta && pl.meta.isRetro);
+  }
+
   canDowncycle(pl)
   {
+    if (this.isRetroPage(pl)) return false;
     return (pl.meta && pl.meta.isHTML5) || (this.prefs.downcycleEnableForHTML4 == true);
   }
 
@@ -204,6 +211,16 @@ export class ControlC
       console.log('processing request as passthrough', pl.url, pl.mimeType);
 
       const type = pl.mimeType || 'application/octet-stream';
+
+      // retro page: keep the original bytes (and charset), only make links reachable for http-only browsers.
+      // latin1 maps bytes 1:1 and the replacement is pure ASCII, so this is safe for UTF-8 and ISO-8859-x alike
+      if (pl.body && this.isRetroPage(pl))
+      {
+        console.log('passing through retro page', pl.url);
+        const body = Buffer.from(pl.body.toString('latin1').replace(/https:\/\//gi, 'http://'), 'latin1');
+        tools.sendResponse(res, type, body, pl.status);
+        return true;
+      }
 
       // body already read (HTML, failed image conversion)
       if (pl.body)

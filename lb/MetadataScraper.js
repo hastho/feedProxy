@@ -17,7 +17,8 @@ export class MetadataScraper
       title: this.extractTitle(doc),
       description: this.extractDescription(doc),
       image: this.extractImage(doc, this.url),
-      isHTML5: this.isHTML5(doc)
+      isHTML5: this.isHTML5(doc),
+      isRetro: this.isRetro(doc)
     };
   }
 
@@ -28,6 +29,14 @@ export class MetadataScraper
       return (doc.doctype.publicId == '');
     }
     return true;
+  }
+
+  // page declares a doctype retro browsers understand (HTML 2.0, 3.2, 4.0x - but not XHTML)
+  isRetro(doc)
+  {
+    const publicId = (doc.doctype && doc.doctype.publicId) ? doc.doctype.publicId.toUpperCase() : '';
+    const retroDoctypes = (this.prefs && this.prefs.retroDoctypes) || ['HTML 2.0', 'HTML 3.2', 'HTML 4.0', 'IETF//DTD HTML'];
+    return (publicId !== '') && retroDoctypes.some(dt => publicId.includes(dt.toUpperCase()));
   }
 
   // first non-empty value of the given [selector, attribute] pairs ('text' = textContent)

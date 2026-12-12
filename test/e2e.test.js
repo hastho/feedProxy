@@ -8,7 +8,7 @@ import { fileURLToPath }       from 'node:url';
 import sharp                   from 'sharp';
 
 const appDir = fileURLToPath(new URL('..', import.meta.url));
-let upstream, proxy, upPort, proxyPort, pngBuf, gifBuf;
+let upstream, retroUpstream, proxy, upPort, retroPort, proxyPort, pngBuf, gifBuf;
 
 const para = '<p>' + 'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor. '.repeat(8) + '</p>';
 const pages = {
@@ -20,6 +20,11 @@ const pages = {
   '/page': '<!DOCTYPE html><html><head><title>Page</title></head><body><div class="c"><p>short</p><script>x()</script></div></body></html>'
 };
 
+// like www.thobipix.de: HTML 4.01, ISO-8859-1, RSS link, absolute https links
+const retroPage = Buffer.from('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">\n<html><head>' +
+  '<link rel="alternate" type="application/rss+xml" href="/feed.xml"><title>Retro</title></head>' +
+  '<body bgcolor="white"><font face="arial">Datenschutzerkl\u00e4rung <a href="https://example.org/x">x</a></font></body></html>', 'latin1');
+
 function freePort()
 {
   return new Promise((resolve) =>
@@ -29,11 +34,11 @@ function freePort()
 }
 
 // plain HTTP/1.0-ish request through the proxy, like GEOS does it
-function proxyGet(path)
+function proxyGet(path, port = upPort)
 {
   return new Promise((resolve, reject) =>
   {
-    const req = http.request({ host: '127.0.0.1', port: proxyPort, path: 'http://127.0.0.1:' + upPort + path, method: 'GET' }, (res) =>
+    const req = http.request({ host: '127.0.0.1', port: proxyPort, path: 'http://127.0.0.1:' + port + path, method: 'GET' }, (res) =>
     {
       const chunks = [];
       res.on('data', c => chunks.push(c));
@@ -69,6 +74,16 @@ before(async () =>
   });
   await new Promise(r => upstream.listen(upPort, '127.0.0.1', r));
 
+  // second site: retro page at the domain root, with a working RSS feed
+  retroPort = await freePort();
+  retroUpstream = http.createServer((req, res) =>
+  {
+    if (req.url === '/feed.xml') { res.writeHead(200, { 'Content-Type': 'application/rss+xml' }); return res.end(pages['/feed.xml']); }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=ISO-8859-1' });
+    res.end(retroPage);
+  });
+  await new Promise(r => retroUpstream.listen(retroPort, '127.0.0.1', r));
+
   proxy = spawn(process.execPath, ['App.js', String(proxyPort)], { cwd: appDir, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((resolve, reject) =>
   {
@@ -81,6 +96,7 @@ after(() =>
 {
   proxy?.kill();
   upstream?.close();
+  retroUpstream?.close();
 });
 
 test('domain index is rendered from its RSS feed', async () =>
@@ -93,6 +109,15 @@ test('domain index is rendered from its RSS feed', async () =>
   assert.match(html, /Hallo &amp; tsch&uuml;&szlig;/);
   assert.match(html, /feedProxy=lA/);
   assert.match(html, /<\/table><\/body><\/html>$/);
+});
+
+test('retro pages are passed through instead of being replaced by their feed', async () =>
+{
+  const { res, body } = await proxyGet('/', retroPort);
+  assert.equal(res.headers['content-type'], 'text/html; charset=iso-8859-1');
+  assert.equal(res.headers['content-length'], String(body.length));
+  const expected = Buffer.from(retroPage.toString('latin1').replace('https://', 'http://'), 'latin1');
+  assert.deepEqual(body, expected); // original bytes, only links made http
 });
 
 test('article page is reduced with readability', async () =>

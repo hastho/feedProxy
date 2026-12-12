@@ -62,6 +62,17 @@ test('metadata scraper copes with missing attributes', () =>
   assert.equal(meta.isHTML5, true);
 });
 
+test('retro doctypes are detected, XHTML and HTML5 are not', () =>
+{
+  const retro = (dt) => new MetadataScraper('https://a.b/', new JSDOM(dt + '<title>x</title>').window.document, prefs).get().isRetro;
+  assert.equal(retro('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">'), true);
+  assert.equal(retro('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">'), true);
+  assert.equal(retro('<!DOCTYPE html PUBLIC "-//IETF//DTD HTML 2.0//EN">'), true);
+  assert.equal(retro('<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">'), false);
+  assert.equal(retro('<!DOCTYPE html>'), false);
+  assert.equal(retro(''), false);
+});
+
 test('downcycler strips page, keeps lazy and <picture> images', () =>
 {
   const html = '<html><body><div class="x" data-foo="1" aria-label="l" metadata-keep="1">' +
