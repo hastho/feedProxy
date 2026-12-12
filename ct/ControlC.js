@@ -15,6 +15,7 @@ import { StrippedV }          from '../vw/StrippedV.js';
 import { FeedV }              from '../vw/FeedV.js';
 import { ArticleV }           from '../vw/ArticleV.js';
 import { ForumV }             from '../vw/ForumV.js';
+import { NoticeV }            from '../vw/NoticeV.js';
 
 export class ControlC
 {
@@ -239,6 +240,43 @@ export class ControlC
       {
         console.log('no usable feed', pl.url, err.message);
       }
+    }
+
+    return false;
+  }
+
+  // pages that redirect to a cookie consent page: we can't (and don't) consent for the user,
+  // so show what the site's own feed tells about the article, instead of an unusable consent dialog
+  async consentWallC(req, res, pl)
+  {
+    if (!pl.consentWall || !pl.mimeType || !pl.mimeType.includes('text/html')) return false;
+
+    try
+    {
+      console.log('processing request as consent wall notice', pl.url, '->', pl.finalUrl);
+
+      let entry = null;
+      try
+      {
+        const feeds = await new FeedSniffer(pl.tld, null, this.rssHintTable).get();
+        if (feeds.length)
+        {
+          const feed = await new FeedReader().get(feeds[0]);
+          entry = FeedReader.findEntry(feed, pl.url);
+        }
+      }
+      catch (err)
+      {
+        tools.cLog('no feed for consent wall notice', pl.url, err.message);
+      }
+
+      const html = new NoticeV(this.prefs).drawConsentWall(pl.url, pl.tld, entry);
+      tools.sendResponse(res, 'text/html', html);
+      return true;
+    }
+    catch (err)
+    {
+      console.log(err);
     }
 
     return false;

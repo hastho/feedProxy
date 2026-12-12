@@ -31,4 +31,23 @@ export class FeedReader
 
     return feed;
   }
+
+  // the feed entry linking to url (same host and path, query and protocol ignored)
+  static findEntry(feed, url)
+  {
+    const key = (u) =>
+    {
+      try
+      {
+        const p = new URL(u);
+        return p.host.replace(/^www\./i, '').toLowerCase() + p.pathname.replace(/\/+$/, '');
+      }
+      catch (err)
+      {
+        return null;
+      }
+    };
+    const wanted = key(url);
+    return (feed.entries || []).find(e => wanted && key(e.link) === wanted) || null;
+  }
 }

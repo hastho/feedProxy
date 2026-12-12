@@ -102,12 +102,16 @@ before(async () =>
 
   // third site: sections with their own feeds, known only via the hint table ({path} pattern)
   secPort = await freePort();
-  const secFeed = (title) => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>' + title + '</title><link>http://x/</link>' +
-    [1, 2, 3].map(i => '<item><title>Item ' + i + ' of ' + title + '</title><link>http://x/' + i + '</link></item>').join('') + '</channel></rss>';
+  const secFeed = (title, extra = '') => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>' + title + '</title><link>http://x/</link>' +
+    [1, 2, 3].map(i => '<item><title>Item ' + i + ' of ' + title + '</title><link>http://x/' + i + '</link></item>').join('') + extra + '</channel></rss>';
+  const walledItem = '<item><title>Walled &amp; famous</title><link>https://127.0.0.1:' + secPort + '/walled/meldung-1.html?utm=rss</link>' +
+    '<description>Teaser of the walled article.</description></item>';
   secUpstream = http.createServer((req, res) =>
   {
     const html = (body) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end('<!DOCTYPE html><html><head><title>S</title></head><body>' + body + '</body></html>'); };
-    if (req.url === '/index~rss2.xml') { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end(secFeed('Home Feed')); }
+    if (req.url === '/index~rss2.xml') { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end(secFeed('Home Feed', walledItem)); }
+    if (req.url.startsWith('/walled/')) { res.writeHead(302, { Location: '/sonstiges/zustimmung/auswahl.html?from=' + encodeURIComponent(req.url) }); return res.end(); }
+    if (req.url.startsWith('/sonstiges/zustimmung/')) return html('<p>Accept cookies</p><script>consent()</script>');
     if (req.url === '/inland/index~rss2.xml') { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end(secFeed('Inland Feed')); }
     if (req.url === '/inland/') { res.writeHead(301, { Location: '/inland' }); return res.end(); } // like tagesschau.de
     if (req.url.startsWith('/inland')) return html('<p>inland section page ' + req.url + '</p>');
@@ -209,6 +213,22 @@ test('WoltLab forum index: boards and latest topics from its feed', async () =>
   assert.match(html, /<a href="http:\/\/f.x\/forum\/index.php\?thread\/3213-net-puzzle\/">Net Puzzle<\/a>/); // link not re-encoded
   assert.doesNotMatch(html, /x\(\);/);
   assert.ok(body.length < 5000);
+});
+
+test('articles behind a consent wall get a notice with the feed summary', async () =>
+{
+  const { res, body } = await proxyGet('/walled/meldung-1.html?feedProxy=lA', secPort);
+  const html = body.toString();
+  assert.equal(res.headers['content-length'], String(body.length));
+  assert.match(html, /<h1>Walled &amp; famous<\/h1>/);
+  assert.match(html, /Teaser of the walled article/);
+  assert.match(html, /behind a consent wall/);
+  assert.match(html, /<a href="http:\/\/127.0.0.1:\d+">Back to the 127.0.0.1 headlines<\/a>/);
+  assert.doesNotMatch(html, /Accept cookies/);
+
+  const unknown = (await proxyGet('/walled/unknown-2.html', secPort)).body.toString(); // not in the feed
+  assert.match(unknown, /behind a consent wall/);
+  assert.doesNotMatch(unknown, /Accept cookies|summary from/);
 });
 
 test('article page is reduced with readability', async () =>

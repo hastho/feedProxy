@@ -4,6 +4,7 @@ import sharp                  from 'sharp';
 
 import * as tools             from '../lb/Tools.js';
 import { FeedSniffer }        from '../lb/FeedSniffer.js';
+import { FeedReader }         from '../lb/FeedReader.js';
 import { Downcycler }         from '../lb/Downcycler.js';
 import { ImageProcessor }     from '../lb/ImageProcessor.js';
 import { MetadataScraper }    from '../lb/MetadataScraper.js';
@@ -28,6 +29,25 @@ test('reworkURL / tldFromUrl', () =>
   assert.equal(tools.reworkURL('http://www.zeit.de:80/a/'), 'https://www.zeit.de/a/');
   assert.equal(tools.reworkURL('http://host:8080/x'), 'https://host:8080/x');
   assert.equal(tools.tldFromUrl('https://WWW.Zeit.de/a/b?c'), 'https://www.zeit.de');
+});
+
+test('consent wall redirects are detected', () =>
+{
+  const art = 'https://www.golem.de/news/x-2612-1.html';
+  assert.equal(tools.isConsentRedirect(art, 'https://www.golem.de/sonstiges/zustimmung/auswahl.html?from=x'), true);
+  assert.equal(tools.isConsentRedirect('https://news.yahoo.com/a', 'https://consent.yahoo.com/v2/collectConsent?sessionId=1'), true);
+  assert.equal(tools.isConsentRedirect('https://a.b/x', 'https://a.b/gdpr/choice'), true);
+  assert.equal(tools.isConsentRedirect(art, art), false);                                  // no redirect
+  assert.equal(tools.isConsentRedirect('https://a.b/inland/', 'http://www.a.b/inland'), false); // only protocol/www/slash
+  assert.equal(tools.isConsentRedirect('https://a.b/old', 'https://a.b/new-article'), false);   // ordinary redirect
+});
+
+test('feed entry is found by host and path', () =>
+{
+  const feed = { entries: [{ title: 'A', link: 'https://www.golem.de/news/a-1.html?utm=rss' }, { title: 'B', link: 'https://www.golem.de/news/b-2.html' }] };
+  assert.equal(FeedReader.findEntry(feed, 'https://golem.de/news/b-2.html?feedProxy=lA').title, 'B');
+  assert.equal(FeedReader.findEntry(feed, 'http://www.golem.de/news/a-1.html').title, 'A');
+  assert.equal(FeedReader.findEntry(feed, 'https://www.golem.de/news/c-3.html'), null);
 });
 
 test('decodeText honours header charset and falls back', () =>

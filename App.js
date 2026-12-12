@@ -46,6 +46,7 @@ class App
         'imageProxyC',   // image - proxy image, convert to GIF if not GIF yet
         'forumC',        // WoltLab forum: boards, topics and posts as simple pages
         'indexAsFeedC',  // Process top level domain as feed (if one exists)?
+        'consentWallC',  // redirected to a cookie consent page: notice with the feed's summary
         'readerableC',   // process as article?
         'strippedC',     // process as downcycle?
         'passthroughC',  // if not processed, passthru - hopefully just big text files or binary downloads...

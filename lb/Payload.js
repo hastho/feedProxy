@@ -30,6 +30,7 @@ export class Payload
       result.response = response;
       result.status = response.status;
       result.finalUrl = response.url || result.url; // after redirects
+      result.consentWall = tools.isConsentRedirect(result.url, result.finalUrl);
       result.mimeType = (response.headers.get('content-type') || '').toLowerCase();
 
       if (result.mimeType.includes('text/html'))

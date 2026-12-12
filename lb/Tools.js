@@ -142,6 +142,25 @@ export function reworkURL(url)
   return url;
 }
 
+// true if a request for reqUrl was redirected to a cookie consent page (consent or pay walls)
+export function isConsentRedirect(reqUrl, finalUrl)
+{
+  try
+  {
+    const req = new URL(reqUrl);
+    const fin = new URL(finalUrl);
+    const same = (u) => u.host.replace(/^www\./i, '') + u.pathname.replace(/\/+$/, '');
+    if (same(req) === same(fin)) return false;
+
+    if (/^consent\./i.test(fin.hostname)) return true; // e.g. consent.yahoo.com
+    return /(consent|zustimmung|einwilligung|cookie|gdpr|privacy-?(gate|wall)|\/cmp\b)/i.test(fin.pathname + fin.search);
+  }
+  catch (err)
+  {
+    return false;
+  }
+}
+
 export function tldFromUrl(url)
 {
   const p = new URL(url);
