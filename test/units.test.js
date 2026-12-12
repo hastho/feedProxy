@@ -1,0 +1,129 @@
+import { test }               from 'node:test';
+import assert                 from 'node:assert/strict';
+import sharp                  from 'sharp';
+
+import * as tools             from '../lb/Tools.js';
+import { FeedSniffer }        from '../lb/FeedSniffer.js';
+import { Downcycler }         from '../lb/Downcycler.js';
+import { ImageProcessor }     from '../lb/ImageProcessor.js';
+import { MetadataScraper }    from '../lb/MetadataScraper.js';
+import { TsvImp }             from '../lb/TsvImp.js';
+import { BaseV }              from '../vw/BaseV.js';
+import { FeedV }              from '../vw/FeedV.js';
+import { geo256c }            from '../config/geo256c.js';
+import { JSDOM }              from 'jsdom';
+
+const prefs = {
+  imagesSize: 384, imagesAsJpeg: false, encodingUTF8toAsciiAndEntities: true,
+  encodingUseOlderHTMLEntities: true, outputLightOrDark: 'light', outputFontFace: 'Arial',
+  downcycleTags: ['script', 'style', 'link', 'svg', 'picture', 'video', 'audio', 'object', 'embed'],
+  downcycleAttrs: ['class', 'style', 'id'], downcycleDynAttrs: ['data-', 'aria-'], feedListLength: 2
+};
+
+test('reworkURL / tldFromUrl', () =>
+{
+  assert.equal(tools.reworkURL('http://www.zeit.de/'), 'https://www.zeit.de');
+  assert.equal(tools.reworkURL('http://www.zeit.de:80/a/'), 'https://www.zeit.de/a/');
+  assert.equal(tools.reworkURL('http://host:8080/x'), 'https://host:8080/x');
+  assert.equal(tools.tldFromUrl('https://WWW.Zeit.de/a/b?c'), 'https://www.zeit.de');
+});
+
+test('decodeText honours header charset and falls back', () =>
+{
+  const latin1 = Buffer.from([0x47, 0x72, 0xfc, 0xdf, 0x65]); // "Grüße" in ISO-8859-1
+  assert.equal(tools.decodeText(latin1, 'text/html; charset=ISO-8859-1'), 'Grüße');
+  assert.equal(tools.decodeText(Buffer.from('Grüße', 'utf8'), 'text/html; charset=bogus-enc'), 'Grüße');
+});
+
+test('hint table matches by host, not by substring', async () =>
+{
+  const table = new TsvImp().fromTSV('service,url,feedUrl\nWelt,welt.de,https://welt/feed\nIB,http://geos-infobase.de/WBB_317/index.php,https://ib/feed\n');
+  const sniff = (url) => { const s = new FeedSniffer(url, null, table); s.checkHintTable(url); return s.feeds; };
+
+  assert.deepEqual(sniff('https://www.welt.de'), ['https://welt/feed']);
+  assert.deepEqual(sniff('https://umwelt.de'), []);
+  assert.deepEqual(sniff('https://geos-infobase.de/WBB_317/index.php'), ['https://ib/feed']);
+});
+
+test('feed links in the DOM are resolved, broken ones ignored', () =>
+{
+  const doc = new JSDOM('<link rel="alternate" type="application/rss+xml" href="feed.xml"><link type="application/rss+xml">').window.document;
+  const s = new FeedSniffer('https://a.b/c/', doc, []);
+  s.checkTheDom('https://a.b/c/', doc);
+  assert.deepEqual(s.feeds, ['https://a.b/c/feed.xml']);
+});
+
+test('metadata scraper copes with missing attributes', () =>
+{
+  const doc = new JSDOM('<!DOCTYPE html><meta property="og:title"><title> T </title><link rel="apple-touch-icon" href="/i.png">').window.document;
+  const meta = new MetadataScraper('https://a.b/x', doc, prefs).get();
+  assert.equal(meta.title, 'T');
+  assert.equal(meta.image, 'https://a.b/i.png');
+  assert.equal(meta.isHTML5, true);
+});
+
+test('downcycler strips page, keeps lazy and <picture> images', () =>
+{
+  const html = '<html><body><div class="x" data-foo="1" aria-label="l" metadata-keep="1">' +
+    '<picture><source srcset="a.webp"><img src="pic.jpg" width="1200" height="800"></picture>' +
+    '<img src="data:image/gif;base64,AAAA" data-src="lazy.jpg" width="50%">' +
+    '<img src="data:image/gif;base64,AAAA">' +
+    '<script>alert(1)</script><p style="color:red">Text</p></div></body></html>';
+
+  const out = new Downcycler('https://a.b/', html, prefs).getStrippedPage();
+
+  assert.doesNotMatch(out, /script|class=|style=|data-foo|aria-label|picture|data:image/);
+  assert.match(out, /metadata-keep/); // only prefixes are removed
+  assert.match(out, /<img src="pic.jpg" width="384">/);
+  assert.match(out, /<img src="lazy.jpg">/);
+  assert.match(out, /<p>Text<\/p>/);
+});
+
+test('views produce valid, escaped, ASCII-only HTML', () =>
+{
+  const v = new BaseV(prefs);
+  assert.match(v.closePage(), /<\/table><\/body>/);
+  assert.equal(v.transformEncoding('Grüße – „x“ €'), 'Gr&uuml;&szlig;e - &quot;x&quot; EUR');
+
+  const html = new FeedV(prefs).draw({
+    title: 'A & B', link: 'https://a.b/', description: '<b>desc</b>',
+    entries: [
+      { title: '<1>', link: 'https://a.b/1', description: 'x < y', published: '' },
+      { title: 'no link', link: '' },
+      { title: 'cut off', link: 'https://a.b/3' }
+    ]
+  });
+  assert.match(html, /<h1>A &amp; B<\/h1>/);
+  assert.match(html, /<a href="http:\/\/a.b\/1\?feedProxy=lA">&lt;1&gt;<\/a>/);
+  assert.match(html, /x &lt; y/);
+  assert.doesNotMatch(html, /undefined|cut off/);
+  assert.match(html, /^[\x00-\x7f]*$/);
+});
+
+test('image processor: resize, flatten alpha, GEOS palette, GIF', async () =>
+{
+  // colourful RGBA gradient, so many palette entries are used
+  const w = 1600, h = 900, px = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++)
+  {
+    const i = (y * w + x) * 4;
+    px[i] = x * 255 / w; px[i + 1] = y * 255 / h; px[i + 2] = (x + y) % 256; px[i + 3] = (x < w / 2) ? 255 : 128;
+  }
+  const png = await sharp(px, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+
+  const gif = await new ImageProcessor(prefs).get(png);
+  const meta = await sharp(gif).metadata();
+  assert.equal(meta.format, 'gif');
+  assert.equal(meta.width, 384);
+
+  const { data, info } = await sharp(gif).toColourspace('srgb').removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const palette = new Set(geo256c.map(c => c.join(',')));
+  for (let i = 0; i < data.length; i += info.channels)
+  {
+    assert.ok(palette.has(data[i] + ',' + data[i + 1] + ',' + data[i + 2]), 'pixel colour not in GEOS palette: ' + [data[i], data[i + 1], data[i + 2], info.channels, i]);
+  }
+
+  const small = await sharp({ create: { width: 100, height: 50, channels: 3, background: '#808080' } }).jpeg().toBuffer();
+  const out = await new ImageProcessor({ ...prefs, imagesAsJpeg: true }).get(small);
+  assert.equal((await sharp(out).metadata()).width, 100); // never enlarged
+});

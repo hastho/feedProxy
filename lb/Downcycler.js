@@ -1,135 +1,154 @@
-import { JSDOM as dom }                         from 'jsdom';
+import { JSDOM }                                 from 'jsdom';
 import { isProbablyReaderable as isReaderable } from '@mozilla/readability';
 import { Readability as articleExtractor }      from '@mozilla/readability';
 import normalizeWhitespace                      from 'normalize-html-whitespace';
 
+// attributes lazy loading scripts use to hold the real image URL
+const lazySrcAttrs = ['data-src', 'data-lazy-src', 'data-original', 'data-srcset', 'data-lazy'];
+
 export class Downcycler
 {
-  constructor(url, html, prefs)
+  /**
+   * @param url   base url of the page
+   * @param doc   an already parsed jsdom document (shared, see Payload) or a HTML string
+   */
+  constructor(url, doc, prefs)
   {
     this.url = url;
-    this.html = html;
+    this.doc = (typeof doc === 'string') ? new JSDOM(doc, {url: url}).window.document : doc;
     this.prefs = prefs;
   }
 
   isArticle()
   {
-    const doc = new dom(this.html, {url: this.url});
-    return isReaderable(doc.window.document);
+    return isReaderable(this.doc);
   }
 
   getArticle()
   {
-    const doc = new dom(this.html, {url: this.url});
-    const reader = new articleExtractor(doc.window.document);
-
+    // Readability modifies the document, so work on a clone
+    const reader = new articleExtractor(this.doc.cloneNode(true));
     const pageObj = reader.parse();
-    pageObj.content = this.removeTags(pageObj.content, true);
-    pageObj.content = this.removeAttrs(pageObj.content, true);
-    pageObj.content = this.boxImages(pageObj.content, true);
-    pageObj.content = normalizeWhitespace(pageObj.content);
+    if (!pageObj || !pageObj.content)
+    {
+      throw new Error('Readability could not extract an article from ' + this.url);
+    }
+
+    const frag = new JSDOM(pageObj.content, {url: this.url}).window.document;
+    this.clean(frag);
+    pageObj.content = normalizeWhitespace(frag.body.innerHTML);
 
     return pageObj;
   }
 
+  // destructive on the shared document, so this must be the last processing step
   getStrippedPage()
   {
-    let htm = '';
-    htm = this.removeTags(this.html, false);
-    htm = this.removeAttrs(htm, false);
-    htm = this.boxImages(htm, true);
-    htm = normalizeWhitespace(htm);
-    return htm;
+    this.clean(this.doc);
+    return normalizeWhitespace(this.doc.body ? this.doc.body.innerHTML : '');
   }
 
-  removeTags(html, htmlIsFragment)
+  clean(doc)
   {
-    let doc = new dom(html, {url: this.url}).window.document;
-    const tags = (this.prefs.downcycleTags) ? this.prefs.downcycleTags : [];
+    this.unwrapPictures(doc);
+    this.fixLazyImages(doc);
+    this.removeTags(doc);
+    this.removeAttrs(doc);
+    this.boxImages(doc);
+  }
 
-    tags.forEach((tag) =>
+  // <picture> is removed by default - keep its fallback <img> though
+  unwrapPictures(doc)
+  {
+    doc.querySelectorAll('picture').forEach((pic) =>
     {
-      const tagsFound = doc.querySelectorAll(tag);
-      tagsFound.forEach((tagFound) =>
-      {
-        tagFound.parentNode.removeChild(tagFound);
-      });
+      const img = pic.querySelector('img');
+      if (img) pic.parentNode.insertBefore(img, pic);
+      pic.remove();
     });
-
-    if (htmlIsFragment) {
-      html = doc.documentElement.querySelector('body').innerHTML;
-    } else {
-      html = doc.documentElement.outerHTML;
-    }
-
-    return html;
   }
 
-  removeAttrs(html, htmlIsFragment)
+  // promote lazy loading sources and drop inline data: images retro browsers can't show
+  fixLazyImages(doc)
   {
-    let doc = new dom(html, {url: this.url}).window.document;
-    const attrs = (this.prefs.downcycleAttrs) ? this.prefs.downcycleAttrs : [];
-    const dynAttrs = (this.prefs.downcycleDynAttrs) ? this.prefs.downcycleDynAttrs : [];
-
-    const els = doc.querySelectorAll('*');
-    els.forEach((el) =>
+    doc.querySelectorAll('img').forEach((img) =>
     {
-      attrs.forEach((attr) =>
+      const src = (img.getAttribute('src') || '').trim();
+      if (!src || src.startsWith('data:'))
       {
-        if (el.hasAttribute(attr))
+        for (const attr of lazySrcAttrs)
         {
-          el.removeAttribute(attr);
-        }
-      });
-
-      dynAttrs.forEach((dynAttr) =>
-      {
-        Object.values(el.attributes).forEach(({name}) =>
-        {
-          if (name.includes(dynAttr))
+          const val = (img.getAttribute(attr) || '').trim().split(/[\s,]+/)[0];
+          if (val && !val.startsWith('data:'))
           {
-            el.removeAttribute(name);
+            img.setAttribute('src', val);
+            break;
           }
-        });
-      });
+        }
+      }
+
+      const finalSrc = (img.getAttribute('src') || '').trim();
+      if (!finalSrc || finalSrc.startsWith('data:'))
+      {
+        img.remove();
+      }
+      else
+      {
+        img.removeAttribute('srcset');
+        img.removeAttribute('sizes');
+        img.removeAttribute('loading');
+      }
     });
-
-    if (htmlIsFragment) {
-      html = doc.documentElement.querySelector('body').innerHTML;
-    } else {
-      html = doc.documentElement.outerHTML;
-    }
-
-    return html;
   }
 
-  boxImages(html, htmlIsFragment)
+  removeTags(doc)
   {
-    let doc = new dom(html, {url: this.url}).window.document;
-    const tags = ['img'];
-
+    const tags = this.prefs.downcycleTags || [];
     tags.forEach((tag) =>
     {
-      const tagsFound = doc.querySelectorAll(tag);
-      tagsFound.forEach((tagFound) =>
-      {
-        let w = tagFound.getAttribute('width');
-        if (w)
-        {
-          w = (w < 512) ? w : 512;
-          tagFound.setAttribute('width', w);
-          tagFound.removeAttribute('height');
-        }
-      });
+      doc.querySelectorAll(tag).forEach((tagFound) => tagFound.remove());
     });
+  }
 
-    if (htmlIsFragment) {
-      html = doc.documentElement.querySelector('body').innerHTML;
-    } else {
-      html = doc.documentElement.outerHTML;
-    }
+  removeAttrs(doc)
+  {
+    const attrs = this.prefs.downcycleAttrs || [];
+    const dynAttrs = this.prefs.downcycleDynAttrs || [];
 
-    return html;
+    doc.querySelectorAll('*').forEach((el) =>
+    {
+      for (const { name } of Array.from(el.attributes))
+      {
+        if (attrs.includes(name) || dynAttrs.some(prefix => name.startsWith(prefix)))
+        {
+          el.removeAttribute(name);
+        }
+      }
+    });
+  }
+
+  // images will be resized to prefs.imagesSize by the proxy, keep the markup in line with that
+  boxImages(doc)
+  {
+    const max = this.prefs.imagesSize || 512;
+
+    doc.querySelectorAll('img').forEach((img) =>
+    {
+      const wAttr = img.getAttribute('width');
+      if (wAttr !== null)
+      {
+        const w = parseInt(wAttr, 10);
+        if (isNaN(w) || String(w) !== wAttr.trim())
+        {
+          img.removeAttribute('width'); // percentages etc.
+        }
+        else if (w > max)
+        {
+          img.setAttribute('width', max);
+        }
+        img.removeAttribute('height');
+      }
+    });
   }
 
 }

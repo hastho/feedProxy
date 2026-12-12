@@ -9,46 +9,45 @@ export class FeedV extends BaseV
   draw(articles)
   {
     let erg = '';
-    let text = '';
+    const entries = (articles.entries || []).slice(0, this.prefs.feedListLength || 15);
 
     erg += this.openPage();
-    erg += '<h1>'+((articles.title) ? articles.title : 'Feed') +'</h1>';
-    erg += '<p>'+((articles.description) ? articles.description : '')+'</p>';
+    erg += '<h1>'+this.escapeHtml(articles.title || 'Feed')+'</h1>';
+    erg += '<p>'+this.HTML2Text(articles.description)+'</p>';
     erg += '<hr>';
 
-    if (articles.entries.length > 0)
+    for (const article of entries)
     {
-      for (let i=0; i < articles.entries.length; i++)
+      const title = this.escapeHtml(article.title || article.link || 'Untitled');
+
+      erg += '<p>';
+      if (article.link)
       {
-        const article = articles.entries[i];
         const url = this.setUrlFeedProxyParam(article.link, 'lA');
-
-        erg += '<p>';
-        erg += '<a href="'+url+'">'+article.title+'</a>';
-        erg += '</p>';
-        erg += '<p>';
-
-        if (article.description)
-        {
-          text = article.description;
-          text = this.HTML2Text(text);
-          erg += text;
-        }
-
-        erg += '&nbsp;'+((article.published !== '') ? '<small>('+article.published+')</small>' : '');
-        erg += '</p>';
-        erg += '<br>';
-
-        if (i >= (this.prefs.feedListLength-1)) break;
+        erg += '<a href="'+this.escapeHtml(url)+'">'+title+'</a>';
       }
+      else
+      {
+        erg += '<strong>'+title+'</strong>';
+      }
+      erg += '</p>';
+      erg += '<p>';
+
+      if (article.description)
+      {
+        erg += this.HTML2Text(article.description);
+      }
+
+      erg += (article.published) ? '&nbsp;<small>('+this.escapeHtml(article.published)+')</small>' : '';
+      erg += '</p>';
+      erg += '<br>';
     }
 
     erg += '<hr>';
-    erg += '<small>'+articles.link+'</small>';
-	  erg += this.closePage();
+    erg += '<small>'+this.escapeHtml(articles.link)+'</small>';
+    erg += this.closePage();
 
-    erg = this.prepareHTML(erg);
-    return erg;
+    return this.prepareHTML(erg);
   }
 
 }

@@ -4,20 +4,23 @@
   "description": "A web proxy for retro computing, using RSS and article extraction.",
   "main": "App.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node App.js 8080",
+    "start:verbose": "node App.js 8080 -v",
+    "test": "node --test test/*.test.js"
   },
   "author": "Konstantin Meyer",
   "license": "ISC",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
   "dependencies": {
-    "@extractus/feed-extractor": "^7.0.6",
-    "@mozilla/readability": "^0.4.4",
-    "chardet": "^2.0.0",
-    "html-entities": "^2.4.0",
-    "iconv-lite": "^0.6.3",
-    "jsdom": "^22.1.0",
-    "node-fetch": "^3.3.2",
+    "@extractus/feed-extractor": "^8.0.4",
+    "@mozilla/readability": "^0.6.0",
+    "chardet": "^2.2.0",
+    "iconv-lite": "^0.7.3",
+    "jsdom": "^31.2.0",
     "normalize-html-whitespace": "^1.0.0",
-    "sharp": "^0.32.6"
+    "sharp": "^0.35.6"
   },
   "type": "module"
 }

@@ -1,1 +1,6 @@
-node_modules npm-debug.log load
+node_modules
+npm-debug.log
+load
+service
+.git
+.github

@@ -1,4 +1,3 @@
-import * as html5entities     from 'html-entities';
 import iconvLite              from 'iconv-lite';
 
 export class BaseV
@@ -18,11 +17,24 @@ export class BaseV
    */
   HTML2Text(str)
   {
-    str = str.replace(/(<([^>]+)>)/gi, "");
-    //str = html5entities.decode(str);
+    str = String(str || '').replace(/(<([^>]+)>)/gi, "");
+    str = this.escapeHtml(str);
     str = this.transformEncoding(str);
 
     return str;
+  }
+
+  /**
+   * escape text for use in HTML (text content and attribute values)
+   * ________________________________________________________________
+   */
+  escapeHtml(str)
+  {
+    return String((str === undefined || str === null) ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   /**
@@ -32,7 +44,7 @@ export class BaseV
    */
   Utf8ToAscii(str)
   {
-    const bytes = iconvLite.encode(Buffer.from(str, 'UTF-8'), 'us-ascii'); // works somewhat
+    const bytes = iconvLite.encode(str, 'us-ascii'); // non-ASCII leftovers become '?'
     return bytes.toString();
   }
 
@@ -376,12 +388,16 @@ export class BaseV
    */
   setUrlFeedProxyParam(url, val)
   {
-    let link = new URL(url);
-    let params = link.searchParams;
-    params.set('feedProxy', val);
-    link = link.toString();
-
-    return link;
+    try
+    {
+      const link = new URL(url);
+      link.searchParams.set('feedProxy', val);
+      return link.toString();
+    }
+    catch (err)
+    {
+      return url || '';
+    }
   }
 
   /**
@@ -430,7 +446,7 @@ export class BaseV
     erg += '</td>';
     erg += '<td></td>';
     erg += '</tr>';
-    erg += '</table';
+    erg += '</table>';
     erg += '</body>';
     erg += '</html>';
 

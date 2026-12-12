@@ -2,127 +2,142 @@ import fs                   from 'fs/promises';
 import os                   from 'os';
 import chardet              from 'chardet';
 
-import fetch                from 'node-fetch';
-import { Request }          from 'node-fetch';
+// we use the fetch() built into Node.js (undici)
 
-// retro fetch with Request object, our core function
-export async function rFetchUrlCore(req)
+// hop-by-hop / proxy specific headers that must not be forwarded upstream
+const dropHeaders = ['host', 'connection', 'proxy-connection', 'keep-alive', 'proxy-authorization',
+                     'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length', 'accept-encoding'];
+
+// retro fetch: try the URL (usually https) first, fall back to http if that fails on network level.
+// `init` must only contain re-usable values (body as Buffer/string, never a stream).
+export async function rFetchUrl(url, init = {})
 {
-  let response = null;
   try
   {
-    cLog('loading', req.url);
-    response = await fetch(req);
-    return response;
+    cLog('loading', url);
+    return await fetch(url, init);
   }
   catch (error)
   {
-    // fallback from https to http
-    const url = req.url.replace(/^https:/i, 'http:');
-    req = await cloneRequest(url, req);
+    if (!/^https:/i.test(url)) throw error;
 
-    cLog('failed, falling back to HTTP', url);
+    const httpUrl = url.replace(/^https:/i, 'http:');
+    cLog('failed, falling back to HTTP', httpUrl);
     try
     {
-      response = fetch(req);
-      return response;
+      return await fetch(httpUrl, init);
     }
-    catch (error)
+    catch (error2)
     {
-      cLog('loading failed with HTTPS and HTTP for', req.url, error);
-      throw error;
+      cLog('loading failed with HTTPS and HTTP for', url, error2);
+      throw error2;
     }
   }
 }
 
-export async function rFetchUrlText(url, srcReq)
+// build fetch init options from the incoming (browser) request
+export async function initFromRequest(srcReq)
 {
-  let data = null;
+  const init = { method: srcReq.method || 'GET' };
 
-  const newReq = await cloneRequest(url, srcReq);
-  const response = await rFetchUrlCore(newReq);
-  data = await response.arrayBuffer();
-  data = Buffer.from(new Uint8Array(data));
-
-  const encoding = chardet.detect(data);
-  const decoder = new TextDecoder(encoding);
-  data = decoder.decode(data);
-
-  return data;
-}
-
-export async function rFetchUrl(url, headers = null)
-{
-  const tgtReq = new Request(url, { headers: headers });
-
-  return await rFetchUrlCore(tgtReq);
-}
-
-export async function cloneRequest(url, srcReq)
-{
-  let result = null;
-
-  if (srcReq.method === 'POST')
+  if (init.method === 'POST')
   {
-    result = await new Promise((resolve, reject) =>
+    const headers = {};
+    for (const [name, value] of Object.entries(srcReq.headers))
     {
-      let body = [];
-      srcReq.on('data', chunk => body.push(chunk));
-      srcReq.on('end', () =>
-      {
-        body = Buffer.concat(body).toString();
-
-        const newReq = new Request(url, {
-          method: 'POST',
-          headers:  srcReq.headers,
-          body: body
-        });
-
-        resolve(newReq);
-      });
-    });
+      if (!dropHeaders.includes(name.toLowerCase())) headers[name] = value;
+    }
+    init.headers = headers;
+    init.body = await readRequestBody(srcReq);
   }
   else
   {
-    result = new Request(url);
+    // we only ever GET from upstream, everything else is not supported by retro browsers anyway
+    init.method = 'GET';
   }
 
-  return result;
+  return init;
+}
+
+export function readRequestBody(srcReq)
+{
+  return new Promise((resolve, reject) =>
+  {
+    const body = [];
+    srcReq.on('data', chunk => body.push(chunk));
+    srcReq.on('end', () => resolve(Buffer.concat(body)));
+    srcReq.on('error', reject);
+  });
+}
+
+// decode a HTML buffer: prefer the charset of the Content-Type header, then chardet, then UTF-8
+export function decodeText(buffer, contentType = '')
+{
+  const candidates = [];
+  const m = /charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType || '');
+  if (m) candidates.push(m[1]);
+
+  const detected = chardet.detect(buffer);
+  if (detected) candidates.push(detected);
+
+  candidates.push('utf-8');
+
+  for (const enc of candidates)
+  {
+    try
+    {
+      return new TextDecoder(enc).decode(buffer);
+    }
+    catch (err)
+    {
+      cLog('unsupported encoding', enc);
+    }
+  }
+  return buffer.toString();
 }
 
 export async function isRss(url)
 {
   try
   {
-    const response = await rFetchUrl(url, {method: 'HEAD'});
-    return (response.ok && response.headers.get('content-type').includes('xml'));
+    let response = await rFetchUrl(url, { method: 'HEAD' });
+    if (!response.ok)
+    {
+      // some servers don't implement HEAD correctly, retry with GET and drop the body
+      response = await rFetchUrl(url);
+      await response.body?.cancel();
+    }
+    const type = response.headers.get('content-type') || '';
+    return (response.ok && type.includes('xml'));
   }
   catch (err)
   {
-    console.log(err);
+    cLog(err);
     return false;
   }
 }
 
-export async function getMimeType(url)
+// send a complete response; GEOS needs a correct Content-Length
+export function sendResponse(res, contentType, body, status = 200)
 {
-  try
-  {
-    const response = await rFetchUrl(url, {method: 'HEAD'});
-    return response.headers.get('content-type').toString().toLowerCase();
-  }
-  catch (err)
-  {
-    console.log(err);
-    return 'text/html';
-  }
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(body || '', 'utf8');
+  res.writeHead(status, {
+    'Content-Type': contentType || 'text/html',
+    'Content-Length': buf.length
+  });
+  res.end(buf);
 }
 
 export function reworkURL(url)
 {
-  url = url.replace(/^http:/i, 'https:');
-  url = url.replace(/:[\d]{2,4}\//, '/'); //remove port
-  url = url.replace(/\/$/, ''); // remove trailing slash
+  const u = new URL(url);
+  if (u.port === '80') u.port = ''; // retro browsers might add the default port explicitly
+  u.protocol = 'https:';
+  url = u.toString();
+  if (u.pathname === '/' && !u.search && !u.hash)
+  {
+    url = url.replace(/\/$/, ''); // remove trailing slash of the bare domain, so url == tld
+  }
 
   return url;
 }
@@ -130,36 +145,27 @@ export function reworkURL(url)
 export function tldFromUrl(url)
 {
   const p = new URL(url);
-  const protocol = (p.protocol != null) ? p.protocol : 'http:';
-  const tld = (protocol + '//' + p.host).toLowerCase();
+  return (p.protocol + '//' + p.host).toLowerCase();
+}
 
-  return tld;
+// resolve a (possibly relative) URL against a base, returns '' for unusable input
+export function absoluteUrl(href, base)
+{
+  if (!href) return '';
+  try
+  {
+    return new URL(href.trim(), base).toString();
+  }
+  catch (err)
+  {
+    return '';
+  }
 }
 
 export async function readFile(filePath)
 {
-  try
-  {
-    const data = await fs.readFile(filePath);
-    return data.toString();
-  }
-  catch (error)
-  {
-    console.error(`Got an error trying to read the file: ${error.message}`);
-  }
-}
-
-export async function getPublicIP()
-{
-  try {
-    const response = await fetch('https://api.ipify.org?format=json');
-    const data = await response.json();
-    return data.ip;
-  }
-  catch (error)
-  {
-    console.error('Error determining the public IP:', error);
-  }
+  const data = await fs.readFile(filePath);
+  return data.toString();
 }
 
 export function getLocalIP()
@@ -170,7 +176,7 @@ export function getLocalIP()
     for (const iface of interfaces[name])
     {
       const {address, family, internal} = iface;
-      if (family === 'IPv4' && !internal)
+      if ((family === 'IPv4' || family === 4) && !internal)
       {
         return address;
       }

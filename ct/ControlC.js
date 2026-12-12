@@ -1,5 +1,6 @@
 import os                     from 'os';
 import fs                     from 'fs';
+import { Readable }           from 'stream';
 
 import * as tools             from '../lb/Tools.js';
 import { TsvImp }             from '../lb/TsvImp.js';
@@ -26,13 +27,13 @@ export class ControlC
     this.rssHintTableFile = this.homedir+'feedProxySheet.csv';
     if (!fs.existsSync(this.rssHintTableFile))
     {
-      this.rssHintTableFile = './config/feedProxySheet.csv';
+      this.rssHintTableFile = new URL('../config/feedProxySheet.csv', import.meta.url);
     }
 
     this.prefsFile = this.homedir+'prefs.json';
     if (!fs.existsSync(this.prefsFile))
     {
-      this.prefsFile = './config/prefs.json';
+      this.prefsFile = new URL('../config/prefs.json', import.meta.url);
     }
   }
 
@@ -44,23 +45,87 @@ export class ControlC
     this.prefs = JSON.parse(await tools.readFile(this.prefsFile));
   }
 
+  isHTML(pl)
+  {
+    return (pl.html !== undefined) && pl.mimeType && pl.mimeType.includes('text/html');
+  }
+
+  canDowncycle(pl)
+  {
+    return (pl.meta && pl.meta.isHTML5) || (this.prefs.downcycleEnableForHTML4 == true);
+  }
+
   async imageProxyC(req, res, pl)
   {
-    if ((pl.mimeType) &&
-         pl.mimeType.includes('image') &&
-        (pl.mimeType != 'image/gif'))
+    // GIFs are passed through unchanged (resizing them crashed the Basebox)
+    if (pl.response && pl.mimeType && pl.mimeType.startsWith('image/') && (pl.mimeType != 'image/gif'))
     {
       try
       {
         console.log('processing original image', pl.url, pl.mimeType);
 
-        const bin = await new ImageProcessor(this.prefs).get(pl.url);
-        if (this.prefs.imagesAsJpeg) {
-          res.writeHead(200, {'Content-Type': 'image/jpeg', 'Content-Length': bin.length});
-        } else {
-          res.writeHead(200, {'Content-Type': 'image/gif', 'Content-Length': bin.length});
+        pl.body = Buffer.from(await pl.response.arrayBuffer());
+        const bin = await new ImageProcessor(this.prefs).get(pl.body);
+        const type = (this.prefs.imagesAsJpeg) ? 'image/jpeg' : 'image/gif';
+        tools.sendResponse(res, type, bin);
+
+        return true;
+      }
+      catch (err)
+      {
+        console.log('image conversion failed', pl.url, err.message);
+      }
+    }
+
+    return false;
+  }
+
+  async indexAsFeedC(req, res, pl)
+  {
+    if ((pl.url == pl.tld) && this.isHTML(pl) && this.canDowncycle(pl))
+    {
+      try
+      {
+        const doc = pl.dom ? pl.dom.window.document : null;
+        const feeds = await new FeedSniffer(pl.url, doc, this.rssHintTable).get();
+
+        if (feeds.length > 0)
+        {
+          console.log('processing top level domain as feed', pl.url);
+          console.log('feeds found', pl.url, feeds);
+
+          const feed = await new FeedReader().get(feeds[0]);
+
+          console.log('feed read successfully');
+          tools.cLog(feed);
+
+          const html = new FeedV(this.prefs).draw(feed);
+          tools.cLog(html);
+
+          tools.sendResponse(res, 'text/html', html);
+
+          return true;
         }
-        res.end(bin, 'binary');
+      }
+      catch(err)
+      {
+        console.log(err);
+      }
+    }
+
+    return false;
+  }
+
+  async overloadC(req, res, pl)
+  {
+    if (this.isHTML(pl) && (pl.size > this.prefs.overloadTreshold) && (pl.feedProxy != 'lP'))
+    {
+      try
+      {
+        console.log('processing request as overload warning', pl.url);
+
+        const html = new OverloadWarningV(this.prefs).draw(pl.url, pl.meta || {}, pl.size);
+        tools.sendResponse(res, 'text/html', html);
 
         return true;
       }
@@ -73,96 +138,25 @@ export class ControlC
     return false;
   }
 
-  async indexAsFeedC(req, res, pl)
-  {
-    if (pl.url == pl.tld)
-    {
-      if ((pl.meta.isHTML5) || (this.prefs.downcycleEnableForHTML4 == true))
-      {
-        try
-        {
-          const feeds = await new FeedSniffer(pl.url, pl.html, this.rssHintTable).get();
-
-          if (feeds.length > 0)
-          {
-            console.log('processing top level domain as feed', pl.url);
-            console.log('feeds found', pl.url, feeds);
-
-            const feed = await new FeedReader().get(feeds[0]);
-
-            console.log('feed read successfully');
-            tools.cLog(feed);
-
-            const html = new FeedV(this.prefs).draw(feed);
-            tools.cLog(html);
-
-            res.writeHead(200, {'Content-Type': 'text/html'});
-            res.end(html);
-
-            return true;
-          }
-        }
-        catch(err)
-        {
-          console.log(err);
-        }
-      }
-    }
-
-    return false;
-  }
-
-  async overloadC(req, res, pl)
-  {
-    if ((pl.mimeType) && pl.mimeType.includes('text/html'))
-    {
-      try
-      {
-        if ((pl.size > this.prefs.overloadTreshold) && (pl.feedProxy != 'lP'))
-        {
-          console.log('processing request as overload warning', pl.url);
-
-          const html = new OverloadWarningV(this.prefs).draw(pl.url, pl.meta, pl.size);
-
-          res.writeHead(200, {'Content-Type': pl.mimeType});
-          res.end(html);
-
-          return true;
-        }
-      }
-      catch (err)
-      {
-        console.log(err);
-      }
-    }
-
-    return false;
-  }
-
   async readerableC(req, res, pl)
   {
-    if (
-        (pl.mimeType && pl.mimeType.includes('text/html')) &&
-        ((pl.feedProxy == 'lA') || (this.prefs.downcycleDetectReaderable == true))
-       )
+    if (this.isHTML(pl) && pl.dom &&
+        ((pl.feedProxy == 'lA') || (this.prefs.downcycleDetectReaderable == true)))
     {
       try
       {
-        const ds = new Downcycler(pl.url, pl.html, this.prefs);
+        const ds = new Downcycler(pl.finalUrl, pl.dom.window.document, this.prefs);
 
-        if (
-             ((pl.feedProxy == 'lA') || ds.isArticle()) &&
-             ((pl.meta.isHTML5) || (this.prefs.downcycleEnableForHTML4 == true))
-           )
+        if (((pl.feedProxy == 'lA') || ds.isArticle()) && this.canDowncycle(pl))
         {
           console.log('processing request as downcycled article', pl.url);
 
           const pageObj = ds.getArticle();
+          pageObj.image = (pl.meta) ? pl.meta.image : '';
           const html = new ArticleV(this.prefs).draw(pageObj);
 
           tools.cLog(html);
-          res.writeHead(200, {'Content-Type': pl.mimeType});
-          res.end(html);
+          tools.sendResponse(res, 'text/html', html);
 
           return true;
         }
@@ -178,24 +172,19 @@ export class ControlC
 
   async strippedC(req, res, pl)
   {
-    if ((pl.mimeType) && pl.mimeType.includes('text/html'))
+    if (this.isHTML(pl) && pl.dom && this.canDowncycle(pl))
     {
       try
       {
-        if ((pl.meta.isHTML5) || (this.prefs.downcycleEnableForHTML4 == true))
-        {
-          console.log('processing request as downcycled page', pl.url);
+        console.log('processing request as downcycled page', pl.url);
 
-          let html = null;
-          html = new Downcycler(pl.url, pl.html, this.prefs).getStrippedPage();
-          html = new StrippedV(this.prefs).draw(html);
+        let html = new Downcycler(pl.finalUrl, pl.dom.window.document, this.prefs).getStrippedPage();
+        html = new StrippedV(this.prefs).draw(html);
 
-          tools.cLog(html);
-          res.writeHead(200, {'Content-Type': pl.mimeType});
-          res.end(html);
+        tools.cLog(html);
+        tools.sendResponse(res, 'text/html', html);
 
-          return true;
-        }
+        return true;
       }
       catch (err)
       {
@@ -208,12 +197,50 @@ export class ControlC
 
   async passthroughC(req, res, pl)
   {
+    if (!pl.response) return false;
+
     try
     {
       console.log('processing request as passthrough', pl.url, pl.mimeType);
 
-      const fetchResponse = await tools.rFetchUrl(pl.url);
-      fetchResponse.body.pipe(res);
+      const type = pl.mimeType || 'application/octet-stream';
+
+      // body already read (HTML, failed image conversion)
+      if (pl.body)
+      {
+        tools.sendResponse(res, type, pl.body, pl.status);
+        return true;
+      }
+
+      // small files like GIFs: buffer, so we can send a correct Content-Length
+      if (type.startsWith('image/'))
+      {
+        const buf = Buffer.from(await pl.response.arrayBuffer());
+        tools.sendResponse(res, type, buf, pl.status);
+        return true;
+      }
+
+      // big downloads: stream. fetch() decompresses, so the upstream length is only
+      // valid if there was no content encoding
+      const headers = { 'Content-Type': type };
+      const len = pl.response.headers.get('content-length');
+      if (len && !pl.response.headers.get('content-encoding'))
+      {
+        headers['Content-Length'] = len;
+      }
+      res.writeHead(pl.status || 200, headers);
+      if (!pl.response.body)
+      {
+        res.end();
+        return true;
+      }
+      const stream = Readable.fromWeb(pl.response.body);
+      stream.pipe(res);
+      stream.on('error', (err) =>
+      {
+        console.log('passthrough stream failed', pl.url, err.message);
+        res.destroy(err);
+      });
 
       return true;
     }
@@ -230,9 +257,7 @@ export class ControlC
     try
     {
       console.log('processing as empty', pl.url, pl.mimeType);
-
-      res.writeHead(200, {'Content-Type': pl.mimeType});
-      res.end('');
+      tools.sendResponse(res, 'text/html', '');
 
       return true;
     }

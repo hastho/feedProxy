@@ -9,16 +9,20 @@ import { Payload }          from './lb/Payload.js';
 
 // Globals
 const hostname = '0.0.0.0';
-const port = (process.argv[2] !== undefined) ? process.argv[2] : 8080;
-globalThis.verboseLogging = (process.argv[3] == '-v') ? true : false;
+const port = (process.argv[2] !== undefined) ? parseInt(process.argv[2], 10) : 8080;
+globalThis.verboseLogging = (process.argv[3] == '-v');
 
 class App
 {
   async init()
   {
+    // config must be loaded before the first request comes in
     this.cntrl = new ControlC();
-    this.cntrl.init();
+    await this.cntrl.init();
+  }
 
+  started()
+  {
     console.log('***feedProxy***');
     console.log('Bound to '+hostname+':'+port);
     console.log('Local IP:', tools.getLocalIP());
@@ -31,52 +35,27 @@ class App
   async router(request, response)
   {
     let wasProcessed = false;
+    let payload = null;
 
     try
     {
-      const payload = await new Payload(this.cntrl.prefs).get(request, response);
-      console.log('working on request', payload);
+      payload = await new Payload(this.cntrl.prefs).get(request);
+      console.log('working on request', payload.url, payload.mimeType, (payload.size !== undefined) ? payload.size+' KB' : '');
 
-      // image - proxy image, convert to GIF if not GIF yet
-      if (wasProcessed === false)
-      {
-        wasProcessed = await this.cntrl.imageProxyC(request, response, payload);
-      }
+      const steps = [
+        'imageProxyC',   // image - proxy image, convert to GIF if not GIF yet
+        'indexAsFeedC',  // Process top level domain as feed (if one exists)?
+        'overloadC',     // process as overload warning?
+        'readerableC',   // process as article?
+        'strippedC',     // process as downcycle?
+        'passthroughC',  // if not processed, passthru - hopefully just big text files or binary downloads...
+        'emptyC'         // if still not processed (error...?): return empty, works best.
+      ];
 
-      // Process top level domain as feed (if one exists)?
-      if (wasProcessed === false)
+      for (const step of steps)
       {
-        wasProcessed = await this.cntrl.indexAsFeedC(request, response, payload);
-      }
-
-      // process as overload warning?
-      if (wasProcessed === false)
-      {
-        wasProcessed = await this.cntrl.overloadC(request, response, payload);
-      }
-
-      // process as article?
-      if (wasProcessed === false)
-      {
-        wasProcessed = await this.cntrl.readerableC(request, response, payload);
-      }
-
-      // process as downcycle?
-      if (wasProcessed === false)
-      {
-        wasProcessed = await this.cntrl.strippedC(request, response, payload);
-      }
-
-      // if not processed, passthru - hopefully just big text files or binary downloads...
-      if (wasProcessed === false)
-      {
-        wasProcessed = await this.cntrl.passthroughC(request, response, payload);
-      }
-
-      // if still not processed (error...?): return empty, works best.
-      if (wasProcessed === false)
-      {
-        wasProcessed = this.cntrl.emptyC(request, response, payload);
+        wasProcessed = await this.cntrl[step](request, response, payload);
+        if (wasProcessed) break;
       }
 
       console.log('done with request', payload.url);
@@ -84,13 +63,25 @@ class App
     }
     catch (e)
     {
-      console.log('processing as error', e);
-      response.writeHead(200, {'Content-Type': 'text/html'});
-      response.end('');
+      console.log('processing as error', request.url, e);
+      if (!response.headersSent)
+      {
+        tools.sendResponse(response, 'text/html', '');
+      }
+      else
+      {
+        response.end();
+      }
+    }
+    finally
+    {
+      Payload.release(payload);
     }
   }
 }
 
 const app = new App();
+await app.init();
+
 const server = http.createServer(app.router.bind(app));
-server.listen(port, hostname, app.init.bind(app));
+server.listen(port, hostname, app.started.bind(app));

@@ -1,6 +1,7 @@
 {
   "imagesSize": 384,
   "imagesAsJpeg": false,
+  "imagesGeosPalette": true,
   "encodingUTF8toAsciiAndEntities": true,
   "encodingUseOlderHTMLEntities": true,
   "outputLightOrDark": "light",
