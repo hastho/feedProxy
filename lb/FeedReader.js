@@ -1,14 +1,53 @@
 import * as tools             from '../lb/Tools.js';
 import * as feedExtractor     from '@extractus/feed-extractor';
+
 export class FeedReader
 {
   async get(url)
   {
     const res = await tools.rFetchUrl(url);
-    const xml = await res.text();
+    if (!res.ok)
+    {
+      throw new Error('feed request failed with status ' + res.status + ' for ' + url);
+    }
 
-    const feed = feedExtractor.extractFromXml(xml);
+    const buf = Buffer.from(await res.arrayBuffer());
+    const xml = tools.decodeText(buf, res.headers.get('content-type'));
+
+    // the extractor normalises links, which breaks URLs that keep a path in the query string
+    // (WoltLab: index.php?thread/123-title/ becomes index.php?thread%2F123-title%2F=), so keep the original
+    const feed = await feedExtractor.extractFromXml(xml, {
+      getExtraEntryFields: (raw) => ({ rawLink: (typeof raw.link === 'string') ? raw.link.trim() : '' })
+    });
+    for (const entry of (feed && feed.entries) || [])
+    {
+      if (entry.rawLink && /^https?:\/\//i.test(entry.rawLink)) entry.link = entry.rawLink;
+      delete entry.rawLink;
+    }
+    if (!feed || !Array.isArray(feed.entries))
+    {
+      throw new Error('could not parse feed ' + url);
+    }
+
     return feed;
   }
-}
 
+  // the feed entry linking to url (same host and path, query and protocol ignored)
+  static findEntry(feed, url)
+  {
+    const key = (u) =>
+    {
+      try
+      {
+        const p = new URL(u);
+        return p.host.replace(/^www\./i, '').toLowerCase() + p.pathname.replace(/\/+$/, '');
+      }
+      catch (err)
+      {
+        return null;
+      }
+    };
+    const wanted = key(url);
+    return (feed.entries || []).find(e => wanted && key(e.link) === wanted) || null;
+  }
+}

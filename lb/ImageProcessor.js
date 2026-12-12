@@ -1,6 +1,34 @@
-import * as tools from '../lb/Tools.js';
 import imgManip from 'sharp';
 import { geo256c } from '../config/geo256c.js';
+
+// keep memory low on small machines (Raspberry Pi)
+imgManip.cache(false);
+
+// nearest palette colour, memoised on 6 bits per channel (64^3 entries)
+const paletteLookup = new Int16Array(1 << 18).fill(-1);
+
+function nearestPaletteIndex(r, g, b)
+{
+  const key = ((r >> 2) << 12) | ((g >> 2) << 6) | (b >> 2);
+  let idx = paletteLookup[key];
+  if (idx === -1)
+  {
+    let minDistance = Infinity;
+    for (let i = 0; i < geo256c.length; i++)
+    {
+      const c = geo256c[i];
+      const dr = r - c[0], dg = g - c[1], db = b - c[2];
+      const distance = dr * dr + dg * dg + db * db;
+      if (distance < minDistance)
+      {
+        minDistance = distance;
+        idx = i;
+      }
+    }
+    paletteLookup[key] = idx;
+  }
+  return idx;
+}
 
 export class ImageProcessor
 {
@@ -10,64 +38,78 @@ export class ImageProcessor
     this.prefs = prefs;
   }
 
-  async get(url)
+  /**
+   * @param input  Buffer with the original image
+   * @returns      Buffer with the GIF (or JPEG) for the retro browser
+   */
+  async get(input)
   {
-    let imgBuffer = await tools.rFetchUrl(url);
-    imgBuffer = await imgBuffer.arrayBuffer();
+    const background = (this.prefs.outputLightOrDark == 'dark') ? '#000000' : '#ffffff';
 
-    let { data, info } = await imgManip(imgBuffer).raw().toBuffer({ resolveWithObject: true });
-
-    info = {
-      width: info.width,
-      height: info.height,
-      channels: info.channels
-    };
-
-    const w = info.width;
-    const newWidth = (w < this.prefs.imagesSize) ? w : this.prefs.imagesSize;
+    // resize first: everything after that works on small images only
+    const pipeline = imgManip(input, { failOn: 'none', limitInputPixels: 40000000 })
+      .rotate() // respect EXIF orientation
+      .resize({ width: this.prefs.imagesSize, withoutEnlargement: true })
+      .flatten({ background: background }) // GIF/JPEG transparency doesn't work well with retro browsers
+      .toColourspace('srgb');
 
     if (this.prefs.imagesAsJpeg)
     {
-      return await imgManip(data, {raw: info}).resize(newWidth).jpeg().toBuffer();
+      return await pipeline.jpeg({ quality: 75 }).toBuffer();
     }
-    else
+
+    if (this.prefs.imagesGeosPalette === false)
     {
-      data = this.toGeosColors(data); // do we even need this - seems to have no visible effect?
-      return await imgManip(data, {raw: info}).resize(newWidth).gif().toBuffer()
+      return await pipeline.gif().toBuffer();
     }
+
+    const { data, info } = await pipeline.raw().toBuffer({ resolveWithObject: true });
+    this.toGeosColors(data, info.width, info.height, info.channels);
+
+    // the image consists of palette colours only now, so the GIF encoder must not dither again
+    return await imgManip(data, { raw: { width: info.width, height: info.height, channels: info.channels } })
+      .gif({ dither: 0 })
+      .toBuffer();
   }
 
-  toGeosColors(image)
+  /**
+   * Map the image to the GEOS system palette, using Floyd-Steinberg dithering,
+   * so GEOS displays it as intended instead of doing its own (cruder) mapping.
+   */
+  toGeosColors(image, width, height, channels)
   {
-    const colorPalette = geo256c; // [r, g, b][]
+    const rowLen = width * 3;
+    let cur = new Float32Array(rowLen);
+    let next = new Float32Array(rowLen);
+    const clamp = (v) => (v < 0) ? 0 : ((v > 255) ? 255 : v);
 
-    // Expecting 3 channels (r, g, b without alpha).
-    for (let i = 0; i < image.length; i += 3)
+    for (let y = 0; y < height; y++)
     {
-      const r = image[i + 0];
-      const g = image[i + 1];
-      const b = image[i + 2];
-
-      let closestColor = colorPalette[0];
-      let minDistance = Number.MAX_SAFE_INTEGER;
-
-      for (const color of colorPalette)
+      for (let x = 0; x < width; x++)
       {
-        const distance = Math.sqrt(
-          Math.pow(r - color[0], 2) +
-          Math.pow(g - color[1], 2) +
-          Math.pow(b - color[2], 2));
+        const p = (y * width + x) * channels;
+        const e = x * 3;
 
-        if (distance < minDistance)
+        const r = clamp(image[p]     + cur[e]);
+        const g = clamp(image[p + 1] + cur[e + 1]);
+        const b = clamp(image[p + 2] + cur[e + 2]);
+
+        const c = geo256c[nearestPaletteIndex(r | 0, g | 0, b | 0)];
+        image[p]     = c[0];
+        image[p + 1] = c[1];
+        image[p + 2] = c[2];
+
+        const err = [r - c[0], g - c[1], b - c[2]];
+        for (let k = 0; k < 3; k++)
         {
-          minDistance = distance;
-          closestColor = color;
+          if (x + 1 < width) cur[e + 3 + k] += err[k] * 7 / 16;
+          if (x > 0)         next[e - 3 + k] += err[k] * 3 / 16;
+                             next[e + k]     += err[k] * 5 / 16;
+          if (x + 1 < width) next[e + 3 + k] += err[k] * 1 / 16;
         }
       }
-
-      image[i + 0] = closestColor[0];
-      image[i + 1] = closestColor[1];
-      image[i + 2] = closestColor[2];
+      [cur, next] = [next, cur];
+      next.fill(0);
     }
 
     return image;

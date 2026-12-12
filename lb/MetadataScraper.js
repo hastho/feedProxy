@@ -1,118 +1,88 @@
 import * as tools             from '../lb/Tools.js';
-import { JSDOM as dom }       from 'jsdom';
 
 export class MetadataScraper
 {
 
-  constructor(url, html, prefs)
+  constructor(url, doc, prefs)
   {
     this.url = url;
     this.prefs = prefs;
-    this.html = html;
+    this.doc = doc;
   }
 
-  async get()
+  get()
   {
-    const doc = new dom(this.html, {url: this.url}).window.document;
-    const ret =
-    {
+    const doc = this.doc;
+    return {
       title: this.extractTitle(doc),
       description: this.extractDescription(doc),
       image: this.extractImage(doc, this.url),
-      isHTML5: this.isHTML5(doc)
+      isHTML5: this.isHTML5(doc),
+      isRetro: this.isRetro(doc)
     };
-
-    return ret;
   }
 
   isHTML5(doc)
   {
     if (doc.doctype != null)
     {
-      return (doc.doctype.publicId == '') ? true : false;
+      return (doc.doctype.publicId == '');
     }
     return true;
   }
 
+  // page declares a doctype retro browsers understand (HTML 2.0, 3.2, 4.0x - but not XHTML)
+  isRetro(doc)
+  {
+    const publicId = (doc.doctype && doc.doctype.publicId) ? doc.doctype.publicId.toUpperCase() : '';
+    const retroDoctypes = (this.prefs && this.prefs.retroDoctypes) || ['HTML 2.0', 'HTML 3.2', 'HTML 4.0', 'IETF//DTD HTML'];
+    return (publicId !== '') && retroDoctypes.some(dt => publicId.includes(dt.toUpperCase()));
+  }
+
+  // first non-empty value of the given [selector, attribute] pairs ('text' = textContent)
+  firstOf(doc, candidates)
+  {
+    for (const [selector, attr] of candidates)
+    {
+      const node = doc.querySelector(selector);
+      if (node)
+      {
+        const val = (attr === 'text') ? node.textContent : node.getAttribute(attr);
+        if (val && val.trim() !== '') return val.trim();
+      }
+    }
+    return '';
+  }
+
   extractTitle(doc)
   {
-    let node = '';
-    let result = '';
-
-    node = doc.querySelector('meta[property="og:title"]');
-    result = (node !== null) ? node.getAttribute('content').trim() : '';
-
-    if (result === '')
-    {
-      node = doc.querySelector('meta[property="twitter:title"]');
-      result = (node !== null) ? node.getAttribute('content').trim() : '';
-    }
-
-    if (result === '')
-    {
-      node = doc.querySelector('head title');
-      result = (node !== null) ? node.textContent.trim() : '';
-    }
-
-    return result;
+    return this.firstOf(doc, [
+      ['meta[property="og:title"]', 'content'],
+      ['meta[name="twitter:title"]', 'content'],
+      ['meta[property="twitter:title"]', 'content'],
+      ['head title', 'text']
+    ]);
   }
 
   extractDescription(doc)
   {
-    let node = '';
-    let result = '';
-
-    node = doc.querySelector('meta[property="og:description"]');
-    result = (node !== null) ? node.getAttribute('content').trim() : '';
-
-    if (result === '')
-    {
-      node = doc.querySelector('meta[property="twitter:description"]');
-      result = (node !== null) ? node.getAttribute('content').trim() : '';
-    }
-
-    if (result === '')
-    {
-      node = doc.querySelector('meta[name="description"]');
-      result = (node !== null) ? node.getAttribute('content').trim() : '';
-    }
-
-    return result;
+    return this.firstOf(doc, [
+      ['meta[property="og:description"]', 'content'],
+      ['meta[name="twitter:description"]', 'content'],
+      ['meta[property="twitter:description"]', 'content'],
+      ['meta[name="description"]', 'content']
+    ]);
   }
 
   extractImage(doc, url)
   {
-    let node = '';
-    let result = '';
-    const tld = tools.tldFromUrl(url);
+    const result = this.firstOf(doc, [
+      ['meta[property="og:image"]', 'content'],
+      ['meta[name="twitter:image"]', 'content'],
+      ['meta[property="twitter:image"]', 'content'],
+      ['link[rel="apple-touch-icon"]', 'href']
+    ]);
 
-    node = doc.querySelector('meta[property="og:image"]');
-    result = (node !== null) ? node.getAttribute('content').trim() : '';
-
-    if (result === '')
-    {
-      node = doc.querySelector('meta[property="twitter:image"]');
-      result = (node !== null) ? node.getAttribute('content').trim() : '';
-    }
-
-    if (result === '')
-    {
-      node = doc.querySelector('link[rel="apple-touch-icon"');
-      result = (node !== null) ? node.getAttribute('href').trim() : '';
-    }
-
-    if (result.startsWith('//'))
-    {
-      result = 'http:' + result;
-    }
-    else
-    {
-      if (result.startsWith('/'))
-      {
-        result = tld + result;
-      }
-    }
-
-    return result;
+    return tools.absoluteUrl(result, url);
   }
 }

@@ -1,4 +1,3 @@
-import * as html5entities     from 'html-entities';
 import iconvLite              from 'iconv-lite';
 
 export class BaseV
@@ -18,11 +17,24 @@ export class BaseV
    */
   HTML2Text(str)
   {
-    str = str.replace(/(<([^>]+)>)/gi, "");
-    //str = html5entities.decode(str);
+    str = String(str || '').replace(/(<([^>]+)>)/gi, "");
+    str = this.escapeHtml(str);
     str = this.transformEncoding(str);
 
     return str;
+  }
+
+  /**
+   * escape text for use in HTML (text content and attribute values)
+   * ________________________________________________________________
+   */
+  escapeHtml(str)
+  {
+    return String((str === undefined || str === null) ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   /**
@@ -32,7 +44,7 @@ export class BaseV
    */
   Utf8ToAscii(str)
   {
-    const bytes = iconvLite.encode(Buffer.from(str, 'UTF-8'), 'us-ascii'); // works somewhat
+    const bytes = iconvLite.encode(str, 'us-ascii'); // non-ASCII leftovers become '?'
     return bytes.toString();
   }
 
@@ -370,18 +382,37 @@ export class BaseV
   }
 
   /**
+   * German date and time in German time: 2026-12-12T14:23:02Z -> 12.12.2026, 15:23 Uhr
+   * (unknown formats are returned as they are)
+   * ________________________________________________________________
+   */
+  formatDate(value)
+  {
+    if (!value) return '';
+    const date = new Date(value);
+    if (isNaN(date.getTime())) return String(value);
+
+    const fmt = new Intl.DateTimeFormat('de-DE', {
+      timeZone: this.prefs.outputTimeZone || 'Europe/Berlin',
+      day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+    });
+    return fmt.format(date) + ' Uhr';
+  }
+
+  /**
    *
    * add value of the feedProxy component to the url
    * ________________________________________________________________
    */
   setUrlFeedProxyParam(url, val)
   {
-    let link = new URL(url);
-    let params = link.searchParams;
-    params.set('feedProxy', val);
-    link = link.toString();
-
-    return link;
+    // appended as text: URLSearchParams would re-encode query strings like index.php?thread/123-title/
+    if (!url) return '';
+    const hashPos = url.indexOf('#');
+    const hash = (hashPos >= 0) ? url.slice(hashPos) : '';
+    let base = (hashPos >= 0) ? url.slice(0, hashPos) : url;
+    base = base.replace(/([?&])feedProxy=[^&]*(&|$)/, (m, pre, post) => post ? pre : '').replace(/[?&]$/, '');
+    return base + (base.includes('?') ? '&' : '?') + 'feedProxy=' + encodeURIComponent(val) + hash;
   }
 
   /**
@@ -430,7 +461,7 @@ export class BaseV
     erg += '</td>';
     erg += '<td></td>';
     erg += '</tr>';
-    erg += '</table';
+    erg += '</table>';
     erg += '</body>';
     erg += '</html>';
 
