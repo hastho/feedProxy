@@ -90,6 +90,17 @@ test('downcycler strips page, keeps lazy and <picture> images', () =>
   assert.match(out, /<p>Text<\/p>/);
 });
 
+test('truncate cuts HTML without breaking tags', () =>
+{
+  const html = '<table><tr><td><p>' + 'abc '.repeat(50) + '</p><a href="/very/long/link">link</a></td></tr></table><p>end</p>';
+  const out = Downcycler.truncate(html, 230);
+  assert.ok(out.length < html.length);
+  assert.doesNotMatch(out, /end/);
+  assert.match(out, /<\/td><\/tr><\/tbody><\/table>$/); // open elements were closed
+  assert.doesNotMatch(out, /<a href="\/very\/lo(?!ng\/link">)/); // no half tag
+  assert.equal(Downcycler.truncate('<p>x</p>', 100), '<p>x</p>');
+});
+
 test('views produce valid, escaped, ASCII-only HTML', () =>
 {
   const v = new BaseV(prefs);

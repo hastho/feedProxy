@@ -20,6 +20,11 @@ const pages = {
   '/page': '<!DOCTYPE html><html><head><title>Page</title></head><body><div class="c"><p>short</p><script>x()</script></div></body></html>'
 };
 
+// ~700 KB of links, nothing readability would call an article
+const bigList = '<ul>' + Array.from({ length: 20000 }, (_, i) => '<li><a href="/item/' + i + '">Item number ' + i + '</a></li>').join('') + '</ul>';
+pages['/big'] = '<!DOCTYPE html><html><head><title>Big</title></head><body>' + bigList + '</body></html>';
+pages['/bigretro'] = '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN"><html><head><title>Big retro</title></head><body>' + bigList + '</body></html>';
+
 // like www.thobipix.de: HTML 4.01, ISO-8859-1, RSS link, absolute https links
 const retroPage = Buffer.from('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">\n<html><head>' +
   '<link rel="alternate" type="application/rss+xml" href="/feed.xml"><title>Retro</title></head>' +
@@ -118,6 +123,26 @@ test('retro pages are passed through instead of being replaced by their feed', a
   assert.equal(res.headers['content-length'], String(body.length));
   const expected = Buffer.from(retroPage.toString('latin1').replace('https://', 'http://'), 'latin1');
   assert.deepEqual(body, expected); // original bytes, only links made http
+});
+
+test('big pages are shortened automatically, no warning page', async () =>
+{
+  const { res, body } = await proxyGet('/big');
+  const html = body.toString();
+  assert.equal(res.headers['content-length'], String(body.length));
+  assert.ok(body.length <= 256 * 1024, 'too big: ' + body.length);
+  assert.match(html, /Item number 0</);
+  assert.match(html, /shortened by feedProxy/);
+  assert.doesNotMatch(html, /Whoa|feedProxy=lP/);
+});
+
+test('too big retro pages are downcycled instead of passed through', async () =>
+{
+  const { body } = await proxyGet('/bigretro');
+  const html = body.toString();
+  assert.ok(body.length <= 256 * 1024, 'too big: ' + body.length);
+  assert.doesNotMatch(html, /DTD HTML 3.2 Final/); // not the original page
+  assert.match(html, /Item number 0</);
 });
 
 test('article page is reduced with readability', async () =>

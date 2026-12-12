@@ -10,7 +10,6 @@ import { FeedReader }         from '../lb/FeedReader.js';
 import { ImageProcessor }     from '../lb/ImageProcessor.js';
 import { Downcycler }         from '../lb/Downcycler.js';
 
-import { OverloadWarningV }   from '../vw/OverloadWarningV.js';
 import { StrippedV }          from '../vw/StrippedV.js';
 import { FeedV }              from '../vw/FeedV.js';
 import { ArticleV }           from '../vw/ArticleV.js';
@@ -50,16 +49,49 @@ export class ControlC
     return (pl.html !== undefined) && pl.mimeType && pl.mimeType.includes('text/html');
   }
 
-  // pages made for retro browsers are passed through as they are (no feed, no article view, no stripping)
+  // maximum size of a page we send to the browser
+  maxBytes()
+  {
+    return (this.prefs.outputMaxSize || 256) * 1024;
+  }
+
+  // pages made for retro browsers are passed through as they are (no feed, no article view, no stripping),
+  // unless they are too big - then they are downcycled like any other page
   isRetroPage(pl)
   {
-    return (this.prefs.passthroughRetroPages !== false) && !!(pl.meta && pl.meta.isRetro);
+    return (this.prefs.passthroughRetroPages !== false) && !!(pl.meta && pl.meta.isRetro) &&
+           (pl.body !== undefined) && (pl.body.length <= this.maxBytes());
   }
 
   canDowncycle(pl)
   {
     if (this.isRetroPage(pl)) return false;
-    return (pl.meta && pl.meta.isHTML5) || (this.prefs.downcycleEnableForHTML4 == true);
+    return (pl.meta && pl.meta.isHTML5) || (this.prefs.downcycleEnableForHTML4 == true) ||
+           (pl.meta && pl.meta.isRetro); // too big retro page
+  }
+
+  /**
+   * Render content and make sure the result fits into the retro browser:
+   * if it is too big, the content is shortened (at element boundaries) until it fits.
+   */
+  fit(content, render)
+  {
+    const max = this.maxBytes();
+    let out = render(content);
+    let size = Buffer.byteLength(out);
+    if (size <= max) return { html: out, shortened: false };
+
+    const note = '<p><small>[...] This page was shortened by feedProxy to fit into the browser\'s memory.</small></p>';
+    let target = Math.floor(content.length * (max / size) * 0.9);
+    for (let i = 0; (i < 6) && (target > 0); i++)
+    {
+      out = render(Downcycler.truncate(content, target) + note);
+      size = Buffer.byteLength(out);
+      if (size <= max) break;
+      target = Math.floor(target * 0.7);
+    }
+
+    return { html: out, shortened: true };
   }
 
   async imageProxyC(req, res, pl)
@@ -123,28 +155,6 @@ export class ControlC
     return false;
   }
 
-  async overloadC(req, res, pl)
-  {
-    if (this.isHTML(pl) && (pl.size > this.prefs.overloadTreshold) && (pl.feedProxy != 'lP'))
-    {
-      try
-      {
-        console.log('processing request as overload warning', pl.url);
-
-        const html = new OverloadWarningV(this.prefs).draw(pl.url, pl.meta || {}, pl.size);
-        tools.sendResponse(res, 'text/html', html);
-
-        return true;
-      }
-      catch (err)
-      {
-        console.log(err);
-      }
-    }
-
-    return false;
-  }
-
   async readerableC(req, res, pl)
   {
     if (this.isHTML(pl) && pl.dom &&
@@ -158,9 +168,11 @@ export class ControlC
         {
           console.log('processing request as downcycled article', pl.url);
 
+          pl.articleTried = true;
           const pageObj = ds.getArticle();
           pageObj.image = (pl.meta) ? pl.meta.image : '';
-          const html = new ArticleV(this.prefs).draw(pageObj);
+          const { html, shortened } = this.fitArticle(pageObj);
+          if (shortened) console.log('article shortened to fit', pl.url);
 
           tools.cLog(html);
           tools.sendResponse(res, 'text/html', html);
@@ -177,6 +189,12 @@ export class ControlC
     return false;
   }
 
+  fitArticle(pageObj)
+  {
+    const view = new ArticleV(this.prefs);
+    return this.fit(pageObj.content || '', (c) => view.draw({ ...pageObj, content: c }));
+  }
+
   async strippedC(req, res, pl)
   {
     if (this.isHTML(pl) && pl.dom && this.canDowncycle(pl))
@@ -185,8 +203,42 @@ export class ControlC
       {
         console.log('processing request as downcycled page', pl.url);
 
-        let html = new Downcycler(pl.finalUrl, pl.dom.window.document, this.prefs).getStrippedPage();
-        html = new StrippedV(this.prefs).draw(html);
+        const ds = new Downcycler(pl.finalUrl, pl.dom.window.document, this.prefs);
+        const view = new StrippedV(this.prefs);
+        const stripped = ds.getStrippedPage();
+        let html = view.draw(stripped);
+
+        if (Buffer.byteLength(html) > this.maxBytes())
+        {
+          html = null;
+
+          // too big: the article view is the better choice, if there is an article at all
+          // (readability on non-article pages is slow and gives junk, so check first)
+          if (!pl.articleTried && ds.isArticle())
+          {
+            try
+            {
+              const pageObj = ds.getArticle();
+              pageObj.image = (pl.meta) ? pl.meta.image : '';
+              const art = this.fitArticle(pageObj);
+              if (!art.shortened)
+              {
+                console.log('stripped page too big, using article view', pl.url);
+                html = art.html;
+              }
+            }
+            catch (err)
+            {
+              tools.cLog('no article found', pl.url, err.message);
+            }
+          }
+
+          if (html === null)
+          {
+            console.log('stripped page too big, shortening it', pl.url);
+            html = this.fit(stripped, (c) => view.draw(c)).html;
+          }
+        }
 
         tools.cLog(html);
         tools.sendResponse(res, 'text/html', html);

@@ -45,7 +45,6 @@ class App
       const steps = [
         'imageProxyC',   // image - proxy image, convert to GIF if not GIF yet
         'indexAsFeedC',  // Process top level domain as feed (if one exists)?
-        'overloadC',     // process as overload warning?
         'readerableC',   // process as article?
         'strippedC',     // process as downcycle?
         'passthroughC',  // if not processed, passthru - hopefully just big text files or binary downloads...

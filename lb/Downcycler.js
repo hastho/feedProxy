@@ -41,11 +41,28 @@ export class Downcycler
     return pageObj;
   }
 
-  // destructive on the shared document, so this must be the last processing step
   getStrippedPage()
   {
-    this.clean(this.doc);
-    return normalizeWhitespace(this.doc.body ? this.doc.body.innerHTML : '');
+    // work on a clone, the article view might still be needed if the result is too big
+    const doc = this.doc.cloneNode(true);
+    this.clean(doc);
+    return normalizeWhitespace(doc.body ? doc.body.innerHTML : '');
+  }
+
+  /**
+   * Cut a HTML fragment to about maxChars characters, without breaking tags:
+   * the cut happens before the last incomplete tag and the parser closes all open elements.
+   */
+  static truncate(html, maxChars)
+  {
+    if (html.length <= maxChars) return html;
+
+    let cut = html.slice(0, maxChars);
+    const lastOpen = cut.lastIndexOf('<');
+    if (lastOpen > cut.lastIndexOf('>')) cut = cut.slice(0, lastOpen);
+
+    const doc = new JSDOM('<!DOCTYPE html><html><body>' + cut + '</body></html>').window.document;
+    return doc.body.innerHTML;
   }
 
   clean(doc)
