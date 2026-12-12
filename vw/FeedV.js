@@ -38,7 +38,7 @@ export class FeedV extends BaseV
         erg += this.HTML2Text(article.description);
       }
 
-      erg += (article.published) ? '&nbsp;<small>('+this.escapeHtml(article.published)+')</small>' : '';
+      erg += (article.published) ? '&nbsp;<small>('+this.escapeHtml(this.formatDate(article.published))+')</small>' : '';
       erg += '</p>';
       erg += '<br>';
     }

@@ -211,6 +211,16 @@ test('feedProxy parameter is appended without re-encoding the query', () =>
   assert.equal(v.setUrlFeedProxyParam('https://a.b/x', 'lA'), 'https://a.b/x?feedProxy=lA');
 });
 
+test('dates are shown as German dates in German time', () =>
+{
+  const v = new BaseV(prefs);
+  assert.equal(v.formatDate('2026-12-12T14:23:02.000Z'), '12.12.2026, 15:23 Uhr'); // winter time
+  assert.equal(v.formatDate('2026-07-01T14:23:02.000Z'), '01.07.2026, 16:23 Uhr'); // summer time
+  assert.equal(v.formatDate('Mon, 01 Jan 2024 10:00:00 GMT'), '01.01.2024, 11:00 Uhr');
+  assert.equal(v.formatDate('irgendwann'), 'irgendwann');
+  assert.equal(v.formatDate(''), '');
+});
+
 test('views produce valid, escaped, ASCII-only HTML', () =>
 {
   const v = new BaseV(prefs);

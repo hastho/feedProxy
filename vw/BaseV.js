@@ -382,6 +382,24 @@ export class BaseV
   }
 
   /**
+   * German date and time in German time: 2026-12-12T14:23:02Z -> 12.12.2026, 15:23 Uhr
+   * (unknown formats are returned as they are)
+   * ________________________________________________________________
+   */
+  formatDate(value)
+  {
+    if (!value) return '';
+    const date = new Date(value);
+    if (isNaN(date.getTime())) return String(value);
+
+    const fmt = new Intl.DateTimeFormat('de-DE', {
+      timeZone: this.prefs.outputTimeZone || 'Europe/Berlin',
+      day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+    });
+    return fmt.format(date) + ' Uhr';
+  }
+
+  /**
    *
    * add value of the feedProxy component to the url
    * ________________________________________________________________

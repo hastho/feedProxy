@@ -20,7 +20,7 @@ export class NoticeV extends BaseV
     }
     if (entry && entry.published)
     {
-      erg += '<p><small>' + this.escapeHtml(entry.published) + '</small></p>';
+      erg += '<p><small>' + this.escapeHtml(this.formatDate(entry.published)) + '</small></p>';
     }
 
     erg += '<hr>';
