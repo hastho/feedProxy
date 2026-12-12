@@ -9,10 +9,12 @@ import { FeedSniffer }        from '../lb/FeedSniffer.js';
 import { FeedReader }         from '../lb/FeedReader.js';
 import { ImageProcessor }     from '../lb/ImageProcessor.js';
 import { Downcycler }         from '../lb/Downcycler.js';
+import { WoltlabForum }       from '../lb/WoltlabForum.js';
 
 import { StrippedV }          from '../vw/StrippedV.js';
 import { FeedV }              from '../vw/FeedV.js';
 import { ArticleV }           from '../vw/ArticleV.js';
+import { ForumV }             from '../vw/ForumV.js';
 
 export class ControlC
 {
@@ -114,6 +116,68 @@ export class ControlC
       {
         console.log('image conversion failed', pl.url, err.message);
       }
+    }
+
+    return false;
+  }
+
+  // WoltLab forums (e.g. geos-infobase.de): board index, topic lists and posts as simple pages
+  async forumC(req, res, pl)
+  {
+    if (!(this.isHTML(pl) && pl.dom && this.canDowncycle(pl))) return false;
+
+    const doc = pl.dom.window.document;
+    if (!WoltlabForum.detect(doc)) return false;
+
+    try
+    {
+      const forum = new WoltlabForum(pl.finalUrl, doc, this.prefs);
+      const kind = forum.kind();
+      const view = new ForumV(this.prefs);
+      let content = '';
+
+      console.log('processing request as forum ' + kind, pl.url);
+
+      if (kind == 'thread')
+      {
+        content = view.renderPosts(forum.posts());
+      }
+      else if (kind == 'board')
+      {
+        // boards can have sub boards above their topic list
+        const subBoards = forum.boards();
+        content = (subBoards.length ? view.renderBoards(subBoards, null) + '<hr>' : '') + view.renderThreads(forum.threads());
+      }
+      else
+      {
+        // the board index links the forum's RSS feed with the latest topics
+        let latest = null;
+        const feedUrl = forum.feedUrl();
+        if (feedUrl)
+        {
+          try
+          {
+            latest = await new FeedReader().get(feedUrl);
+          }
+          catch (err)
+          {
+            console.log('forum feed failed', feedUrl, err.message);
+          }
+        }
+        content = view.renderBoards(forum.boards(), latest);
+      }
+
+      const page = { title: forum.title(), breadcrumbs: forum.breadcrumbs(), pagination: forum.pagination() };
+      const { html, shortened } = this.fit(content, (c) => view.draw(page, c));
+      if (shortened) console.log('forum page shortened to fit', pl.url);
+
+      tools.cLog(html);
+      tools.sendResponse(res, 'text/html', html);
+      return true;
+    }
+    catch (err)
+    {
+      console.log('forum processing failed', pl.url, err);
     }
 
     return false;

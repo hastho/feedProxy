@@ -29,6 +29,13 @@ const bigList = '<ul>' + Array.from({ length: 20000 }, (_, i) => '<li><a href="/
 pages['/big'] = '<!DOCTYPE html><html><head><title>Big</title></head><body>' + bigList + '</body></html>';
 pages['/bigretro'] = '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN"><html><head><title>Big retro</title></head><body>' + bigList + '</body></html>';
 
+// WoltLab style forum index with RSS feed (links keep the path in the query string)
+pages['/forum/'] = '<!DOCTYPE html><html><head><title>Forum</title><link rel="alternate" type="application/rss+xml" href="/forum/feed.xml"></head><body>' +
+  '<h1>Forum</h1><div class="wbbBoardNodeList"><div class="wbbBoardNode wbbBoardNode--depth1"><a class="wbbBoardNode__link" href="index.php?board/3-pc-geos/">PC/GEOS</a>' +
+  '<div class="wbbBoardNode__description">Alles rund um PC/GEOS</div></div></div><script>' + 'x();'.repeat(20000) + '</script></body></html>';
+pages['/forum/feed.xml'] = '<?xml version="1.0"?><rss version="2.0"><channel><title>Themen</title>' +
+  '<item><title>Net Puzzle</title><link>http://f.x/forum/index.php?thread/3213-net-puzzle/</link></item></channel></rss>';
+
 // like www.thobipix.de: HTML 4.01, ISO-8859-1, RSS link, absolute https links
 const retroPage = Buffer.from('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">\n<html><head>' +
   '<link rel="alternate" type="application/rss+xml" href="/feed.xml"><title>Retro</title></head>' +
@@ -191,6 +198,17 @@ test('section pages use their own feed from the hint table', async () =>
 
   assert.match((await proxyGet('/nofeed/', secPort)).body.toString(), /section without feed/); // feed 404: normal page
   assert.match((await proxyGet('/thin/', secPort)).body.toString(), /thin section page/); // too few usable entries: normal page
+});
+
+test('WoltLab forum index: boards and latest topics from its feed', async () =>
+{
+  const { body } = await proxyGet('/forum/');
+  const html = body.toString();
+  assert.match(html, /<a href="http:\/\/127.0.0.1:\d+\/forum\/index.php\?board\/3-pc-geos\/">PC\/GEOS<\/a>/);
+  assert.match(html, /Alles rund um PC\/GEOS/);
+  assert.match(html, /<a href="http:\/\/f.x\/forum\/index.php\?thread\/3213-net-puzzle\/">Net Puzzle<\/a>/); // link not re-encoded
+  assert.doesNotMatch(html, /x\(\);/);
+  assert.ok(body.length < 5000);
 });
 
 test('article page is reduced with readability', async () =>

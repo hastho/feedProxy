@@ -388,16 +388,13 @@ export class BaseV
    */
   setUrlFeedProxyParam(url, val)
   {
-    try
-    {
-      const link = new URL(url);
-      link.searchParams.set('feedProxy', val);
-      return link.toString();
-    }
-    catch (err)
-    {
-      return url || '';
-    }
+    // appended as text: URLSearchParams would re-encode query strings like index.php?thread/123-title/
+    if (!url) return '';
+    const hashPos = url.indexOf('#');
+    const hash = (hashPos >= 0) ? url.slice(hashPos) : '';
+    let base = (hashPos >= 0) ? url.slice(0, hashPos) : url;
+    base = base.replace(/([?&])feedProxy=[^&]*(&|$)/, (m, pre, post) => post ? pre : '').replace(/[?&]$/, '');
+    return base + (base.includes('?') ? '&' : '?') + 'feedProxy=' + encodeURIComponent(val) + hash;
   }
 
   /**

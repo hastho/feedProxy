@@ -10,6 +10,8 @@ import { MetadataScraper }    from '../lb/MetadataScraper.js';
 import { TsvImp }             from '../lb/TsvImp.js';
 import { BaseV }              from '../vw/BaseV.js';
 import { FeedV }              from '../vw/FeedV.js';
+import { ForumV }             from '../vw/ForumV.js';
+import { WoltlabForum }       from '../lb/WoltlabForum.js';
 import { geo256c }            from '../config/geo256c.js';
 import { JSDOM }              from 'jsdom';
 
@@ -114,6 +116,52 @@ test('truncate cuts HTML without breaking tags', () =>
   assert.match(out, /<\/td><\/tr><\/tbody><\/table>$/); // open elements were closed
   assert.doesNotMatch(out, /<a href="\/very\/lo(?!ng\/link">)/); // no half tag
   assert.equal(Downcycler.truncate('<p>x</p>', 100), '<p>x</p>');
+});
+
+test('WoltLab topic page: posts, quotes, code, smilies, pagination', () =>
+{
+  const html = '<!DOCTYPE html><html><head><link rel="alternate" type="application/rss+xml" href="index.php?board-feed/3/"></head><body>' +
+    '<nav class="breadcrumbs"><a href="/WBB/forum/">Forum</a><a href="/WBB/forum/index.php?board/3-pc-geos/">PC/GEOS</a></nav>' +
+    '<h1 class="contentTitle">Pi/GEOS</h1><woltlab-core-pagination page="2" count="9" url="https://f.x/WBB/forum/index.php?thread/7-pi/"></woltlab-core-pagination>' +
+    '<article class="wbbPost message" data-object-id="1"><div class="messageAuthor"><span class="badge">Online</span><a class="username userLink"><span>t.hass</span></a><div class="userTitle">Profi</div></div>' +
+    '<a class="messagePublicationTime"><woltlab-core-date-time date="2026">26. April 2025</woltlab-core-date-time></a>' +
+    '<div class="messageText"><p>Hallo <img src="/s.png" alt=":D" class="smiley"></p>' +
+    '<blockquote class="quoteBox"><div class="quoteBoxIcon"><img src="/a.jpg"></div><div class="quoteBoxTitle"><a href="#">Zitat von hans</a></div><div class="quoteBoxContent"><p>quoted</p></div></blockquote>' +
+    '<div class="codeBox"><div class="codeBoxHeader">Code</div><pre class="codeBoxCode"><code><span class="codeBoxLine"><a class="lineAnchor"></a><span>a &lt; b </span></span><span class="codeBoxLine"><span>c</span></span></code></pre></div></div>' +
+    '<section><li class="attachmentThumbnail"><a href="index.php?attachment/1-x/"><img src="index.php?attachment/1-x/&thumbnail=1"></a></li></section></article>' +
+    '<article class="wbbPost message"><div class="messageAuthor"><a class="username">Anzeige</a></div><div class="messageText">Werbung</div></article></body></html>';
+
+  const doc = new JSDOM(html, { url: 'https://f.x/WBB/forum/index.php?thread/7-pi/&pageNo=2' }).window.document;
+  assert.ok(WoltlabForum.detect(doc));
+  const forum = new WoltlabForum('https://f.x/WBB/forum/index.php?thread/7-pi/&pageNo=2', doc, prefs);
+  assert.equal(forum.kind(), 'thread');
+  assert.equal(forum.title(), 'Pi/GEOS');
+  assert.equal(forum.feedUrl(), 'https://f.x/WBB/forum/index.php?board-feed/3/');
+  assert.deepEqual(forum.breadcrumbs().map(b => b.title), ['Forum', 'PC/GEOS']);
+
+  const posts = forum.posts();
+  assert.equal(posts.length, 1); // advert skipped
+  const [post] = posts;
+  assert.equal(post.author, 't.hass');
+  assert.equal(post.date, '26. April 2025');
+  assert.match(post.html, /Hallo :D/);
+  assert.match(post.html, /<p><i>Zitat von hans<\/i><\/p>/);
+  assert.match(post.html, /<pre>a &lt; b\nc<\/pre>/);
+  assert.doesNotMatch(post.html, /class=|lineAnchor|a\.jpg|woltlab-core/);
+  assert.equal(post.attachments[0].url, 'https://f.x/WBB/forum/index.php?attachment/1-x/');
+
+  const view = new ForumV(prefs);
+  const out = view.draw({ title: forum.title(), breadcrumbs: forum.breadcrumbs(), pagination: forum.pagination() }, view.renderPosts([post]));
+  assert.match(out, /<a href="http:\/\/f.x\/WBB\/forum\/index.php\?thread\/7-pi\/">1<\/a> <b>2<\/b> <a href="[^"]*pageNo=3">3<\/a>/);
+  assert.match(out, /\.\.\. <a href="[^"]*pageNo=9">9<\/a>/);
+});
+
+test('feedProxy parameter is appended without re-encoding the query', () =>
+{
+  const v = new BaseV(prefs);
+  assert.equal(v.setUrlFeedProxyParam('https://a.b/index.php?thread/1-x/', 'lA'), 'https://a.b/index.php?thread/1-x/&feedProxy=lA');
+  assert.equal(v.setUrlFeedProxyParam('https://a.b/p?feedProxy=lP#c', 'lA'), 'https://a.b/p?feedProxy=lA#c');
+  assert.equal(v.setUrlFeedProxyParam('https://a.b/x', 'lA'), 'https://a.b/x?feedProxy=lA');
 });
 
 test('views produce valid, escaped, ASCII-only HTML', () =>
