@@ -218,7 +218,7 @@ test('article page is reduced with readability', async () =>
   assert.equal(res.headers['content-length'], String(body.length));
   assert.match(html, /DTD HTML 3.2/);
   assert.match(html, /Lorem ipsum/);
-  assert.match(html, /<img src="http:\/\/127.0.0.1:\d+\/img.png"><br>/); // og:image header picture
+  assert.equal((html.match(/img\.png/g) || []).length, 1); // og:image is in the article already: not shown twice
   assert.match(html, /width="384"/);
   assert.doesNotMatch(html, /<script/);
 });

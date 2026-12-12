@@ -260,8 +260,7 @@ export class ControlC
           console.log('processing request as downcycled article', pl.url);
 
           pl.articleTried = true;
-          const pageObj = ds.getArticle();
-          pageObj.image = (pl.meta) ? pl.meta.image : '';
+          const pageObj = ds.getArticle((pl.meta) ? pl.meta.image : '');
           const { html, shortened } = this.fitArticle(pageObj);
           if (shortened) console.log('article shortened to fit', pl.url);
 
@@ -309,8 +308,7 @@ export class ControlC
           {
             try
             {
-              const pageObj = ds.getArticle();
-              pageObj.image = (pl.meta) ? pl.meta.image : '';
+              const pageObj = ds.getArticle((pl.meta) ? pl.meta.image : '');
               const art = this.fitArticle(pageObj);
               if (!art.shortened)
               {

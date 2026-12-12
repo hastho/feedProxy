@@ -6,3 +6,4 @@ NZZ,nzz.ch,https://www.nzz.ch/startseite.rss
 Die Zeit,zeit.de,https://newsfeed.zeit.de/index
 Tagesschau,tagesschau.de,https://www.tagesschau.de{path}/index~rss2.xml
 heise online,heise.de,https://www.heise.de/rss/heise-atom.xml
+Golem,golem.de,https://rss.golem.de/rss.php?feed=RSS2.0

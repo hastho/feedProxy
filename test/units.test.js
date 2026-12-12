@@ -112,6 +112,28 @@ test('downcycler strips page, keeps lazy and <picture> images', () =>
   assert.match(out, /<p>Text<\/p>/);
 });
 
+test('article view does not repeat title, lead image and excerpt', () =>
+{
+  const intro = 'Trotz Regen und Kaelte haben bundesweit Zehntausende fuer ein Pruefverfahren demonstriert. ';
+  const text = '<p>' + 'Gemeinsam ein Zeichen setzen: Bundesweit sind Zehntausende Menschen auf die Strasse gegangen. '.repeat(6) + '</p>';
+  const html = '<!DOCTYPE html><html><head><title>Bundesweite Proteste: Zehntausende fordern AfD-Pruefverfahren</title>' +
+    '<meta name="description" content="' + intro + '"></head><body><nav>menu</nav><article>' +
+    '<img src="https://img.x/16x7/demo-hamburg-110.jpg?width=1280" alt="Demo">' +
+    '<h2><span>Demos in 40 Staedten</span> <span>Zehntausende fordern AfD-Pruefverfahren</span></h2>' +
+    '<p><strong>' + intro + '</strong></p>' + text.repeat(4) + '<h2>Politologe: Widerstand ist mobilisierbar</h2>' + text + '</article></body></html>';
+
+  const art = new Downcycler('https://www.tagesschau.de/inland/x-100.html', html, prefs).getArticle('https://img.x/16x9-big/demo-hamburg-110.jpg?width=1280');
+  assert.equal(art.image, '');             // same picture (other crop) is in the article
+  assert.equal(art.excerpt, '');           // excerpt is the first paragraph
+  assert.doesNotMatch(art.content, /Demos in 40/);       // heading repeating the title removed
+  assert.match(art.content, /Politologe: Widerstand/);  // other headings stay
+  assert.equal((art.content.match(/demo-hamburg/g) || []).length, 1);
+
+  const plain = '<!DOCTYPE html><html><head><title>Ganz anderer Titel hier</title></head><body><article>' + text.repeat(5) + '</article></body></html>';
+  const art2 = new Downcycler('https://a.b/x.html', plain, prefs).getArticle('https://img.x/lead.jpg');
+  assert.equal(art2.image, 'https://img.x/lead.jpg'); // article without own picture keeps the lead image
+});
+
 test('truncate cuts HTML without breaking tags', () =>
 {
   const html = '<table><tr><td><p>' + 'abc '.repeat(50) + '</p><a href="/very/long/link">link</a></td></tr></table><p>end</p>';

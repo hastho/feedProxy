@@ -24,7 +24,10 @@ export class Downcycler
     return isReaderable(this.doc);
   }
 
-  getArticle()
+  /**
+   * @param leadImage  the page's share image (og:image), shown above the article unless the article has it already
+   */
+  getArticle(leadImage = '')
   {
     // Readability modifies the document, so work on a clone
     const reader = new articleExtractor(this.doc.cloneNode(true));
@@ -36,9 +39,64 @@ export class Downcycler
 
     const frag = new JSDOM(pageObj.content, {url: this.url}).window.document;
     this.clean(frag);
+    this.dedupeArticle(pageObj, frag, leadImage);
     pageObj.content = normalizeWhitespace(frag.body.innerHTML);
 
     return pageObj;
+  }
+
+  /**
+   * The article view puts title, lead image and excerpt above the article -
+   * many sites repeat exactly these at the start of the article itself.
+   */
+  dedupeArticle(pageObj, frag, leadImage)
+  {
+    const words = (str) => new Set((String(str || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(w => w.length > 1));
+    const norm = (str) => String(str || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const body = frag.body;
+
+    // text paragraphs before a given element, to only look at the start of the article
+    const textBefore = (el) =>
+    {
+      let len = 0;
+      for (const p of body.querySelectorAll('p'))
+      {
+        if (el.compareDocumentPosition(p) & 2 /* PRECEDING */) len += p.textContent.trim().length;
+      }
+      return len;
+    };
+
+    // 1. heading at the start that repeats the title (often with a topline, e.g. "Demos in 40 Staedten")
+    const heading = body.querySelector('h1, h2');
+    if (heading && textBefore(heading) < 200)
+    {
+      const t = words(pageObj.title), h = words(heading.textContent);
+      const common = [...t].filter(w => h.has(w)).length;
+      if (t.size && h.size && (common / Math.min(t.size, h.size)) >= 0.6)
+      {
+        heading.remove();
+      }
+    }
+
+    // 2. excerpt that is just the first paragraph
+    const excerpt = norm(pageObj.excerpt).replace(/\.{3}$|\u2026$/, '');
+    if (excerpt)
+    {
+      const start = norm(body.textContent).slice(0, excerpt.length + 1000);
+      if (start.includes(excerpt.slice(0, 120))) pageObj.excerpt = '';
+    }
+
+    // 3. lead image: same file name (other crop/size) in the article, or the article starts with an image anyway
+    pageObj.image = leadImage || '';
+    if (pageObj.image)
+    {
+      const fileName = (u) => { try { return new URL(u, this.url).pathname.split('/').pop().toLowerCase(); } catch (e) { return ''; } };
+      const leadName = fileName(pageObj.image);
+      const imgs = Array.from(body.querySelectorAll('img'));
+      const sameFile = leadName && imgs.some(img => fileName(img.getAttribute('src')) === leadName);
+      const startsWithImage = imgs.length && (textBefore(imgs[0]) < 200);
+      if (sameFile || startsWithImage) pageObj.image = '';
+    }
   }
 
   getStrippedPage()
