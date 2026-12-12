@@ -100,6 +100,11 @@ test('downcycler strips page, keeps lazy and <picture> images', () =>
 
   const out = new Downcycler('https://a.b/', html, prefs).getStrippedPage();
 
+  const chrome = '<html><body><a-menu><a href="/abo">Abo</a></a-menu><div role="navigation"><a href="/x">x</a></div>' +
+    '<img src="/icons/comment.svg?v=1"><p>Inhalt</p></body></html>';
+  const out2 = new Downcycler('https://a.b/', chrome, { ...prefs, downcycleTags: [...prefs.downcycleTags, 'nav'] }).getStrippedPage();
+  assert.equal(out2, '<p>Inhalt</p>');
+
   assert.doesNotMatch(out, /script|class=|style=|data-foo|aria-label|picture|data:image/);
   assert.match(out, /metadata-keep/); // only prefixes are removed
   assert.match(out, /<img src="pic.jpg" width="384">/);

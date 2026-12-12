@@ -7,7 +7,7 @@
   "outputLightOrDark": "light",
   "outputFontFace": "Arial",
   "outputMaxSize": 256,
-  "downcycleTags": ["script", "style", "link", "svg", "picture", "video", "audio", "object", "embed"],
+  "downcycleTags": ["script", "style", "link", "svg", "picture", "video", "audio", "object", "embed", "nav", "iframe", "noscript", "template", "dialog", "button"],
   "downcycleAttrs": ["class", "style", "id"],
   "downcycleDynAttrs":  ["data-", "aria-"],
   "downcycleDetectReaderable": true,

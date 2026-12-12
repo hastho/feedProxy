@@ -67,11 +67,31 @@ export class Downcycler
 
   clean(doc)
   {
+    this.removeClutter(doc);
     this.unwrapPictures(doc);
     this.fixLazyImages(doc);
     this.removeTags(doc);
     this.removeAttrs(doc);
     this.boxImages(doc);
+  }
+
+  // site chrome that only works with JavaScript or is just noise in a retro browser:
+  // menu web components (e.g. heise's <a-menu>), ARIA menus/dialogs and SVG icons (one request each)
+  removeClutter(doc)
+  {
+    doc.querySelectorAll('[role="navigation"], [role="menu"], [role="menubar"], [role="dialog"]').forEach(el => el.remove());
+
+    doc.querySelectorAll('*').forEach((el) =>
+    {
+      const tag = el.tagName.toLowerCase();
+      if (tag.includes('-') && /menu|nav/.test(tag) && el.isConnected) el.remove();
+    });
+
+    doc.querySelectorAll('img').forEach((img) =>
+    {
+      const src = (img.getAttribute('src') || '').split(/[?#]/)[0];
+      if (/\.svg$/i.test(src)) img.remove();
+    });
   }
 
   // <picture> is removed by default - keep its fallback <img> though
