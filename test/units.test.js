@@ -269,3 +269,29 @@ test('image processor: resize, flatten alpha, GEOS palette, GIF', async () =>
   const out = await new ImageProcessor({ ...prefs, imagesAsJpeg: true }).get(small);
   assert.equal((await sharp(out).metadata()).width, 100); // never enlarged
 });
+
+test('letters outside Latin-1 fall back to their base letter instead of "_"', () =>
+{
+  const v = new BaseV({ encodingUTF8toAsciiAndEntities: true, encodingUseOlderHTMLEntities: true });
+  assert.equal(v.transformEncoding('Barić, Čupić, Łódź, Müller'), 'Baric, Cupic, L&oacute;dz, M&uuml;ller');
+  assert.equal(v.transformEncoding('a ─ b'), 'a _ b'); // no letter and no entity: still "_"
+});
+
+test('hint rows with a path and a fixed feed apply to exactly that page, prefixes match whole segments', () =>
+{
+  const table = [
+    { url: 'bbc.com/news',     feedUrl: 'https://feeds.example/{path}/rss.xml' },
+    { url: 'bbc.com/business', feedUrl: 'https://feeds.example/news/business/rss.xml' },
+    { url: 'bbc.com',          feedUrl: 'https://feeds.example/news/rss.xml' },
+  ];
+  const section = (u) => new FeedSniffer(u, null, table).sectionFeed();
+
+  assert.equal(section('https://www.bbc.com/business'), 'https://feeds.example/news/business/rss.xml');
+  assert.equal(section('https://www.bbc.com/business/'), 'https://feeds.example/news/business/rss.xml');
+  assert.equal(section('https://www.bbc.com/business/articles/c123'), null); // an article, not the section
+  assert.equal(section('https://www.bbc.com/travel'), null);                 // host-only row: home page only
+  assert.equal(section('https://www.bbc.com/newsround'), null);              // not below /news
+  assert.equal(section('https://www.bbc.com/news/world'), 'https://feeds.example//news/world/rss.xml');
+  assert.equal(new FeedSniffer('https://www.bbc.com', null, table).findHint('https://www.bbc.com').feedUrl,
+               'https://feeds.example/news/rss.xml');
+});

@@ -361,7 +361,12 @@ export class BaseV
         {
           let ent = '';
           ent = (entityTable[c.charCodeAt(0)]) ? entityTable[c.charCodeAt(0)] : nonChar;
-          if (ent !== nonChar)
+          if (ent === nonChar)
+          {
+            // letters outside Latin-1 (names like Barić, Čupić, Łódź): the base letter beats an underscore
+            return this.baseLetter(c) || nonChar;
+          }
+          else
           {
             if (this.prefs.encodingUseOlderHTMLEntities)
             {
@@ -379,6 +384,18 @@ export class BaseV
     }
 
     return text;
+  }
+
+  /**
+   * ASCII base letter of an accented letter (ć -> c, Č -> C, ł -> l), '' if there is none
+   * ________________________________________________________________
+   */
+  baseLetter(c)
+  {
+    const special = { 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ħ': 'h', 'Ħ': 'H', 'ı': 'i', 'œ': 'oe', 'Œ': 'OE' };
+    if (special[c]) return special[c];
+    const base = c.normalize('NFD').replace(/[̀-ͯ]/g, '');
+    return /^[A-Za-z]+$/.test(base) ? base : '';
   }
 
   /**

@@ -7,3 +7,16 @@ Die Zeit,zeit.de,https://newsfeed.zeit.de/index
 Tagesschau,tagesschau.de,https://www.tagesschau.de{path}/index~rss2.xml
 heise online,heise.de,https://www.heise.de/rss/heise-atom.xml
 Golem,golem.de,https://rss.golem.de/rss.php?feed=RSS2.0
+BBC News,bbc.com/news,https://feeds.bbci.co.uk{path}/rss.xml
+BBC News UK,bbc.co.uk/news,https://feeds.bbci.co.uk{path}/rss.xml
+BBC Sport,bbc.com/sport,https://feeds.bbci.co.uk{path}/rss.xml
+BBC Sport UK,bbc.co.uk/sport,https://feeds.bbci.co.uk{path}/rss.xml
+BBC Business,bbc.com/business,https://feeds.bbci.co.uk/news/business/rss.xml
+BBC Technology,bbc.com/technology,https://feeds.bbci.co.uk/news/technology/rss.xml
+BBC Health,bbc.com/health,https://feeds.bbci.co.uk/news/health/rss.xml
+BBC Arts,bbc.com/arts,https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml
+BBC Culture,bbc.com/culture,https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml
+BBC Future Planet,bbc.com/future-planet,https://feeds.bbci.co.uk/news/science_and_environment/rss.xml
+BBC Science,bbc.com/innovation/science,https://feeds.bbci.co.uk/news/science_and_environment/rss.xml
+BBC,bbc.com,https://feeds.bbci.co.uk/news/rss.xml
+BBC UK,bbc.co.uk,https://feeds.bbci.co.uk/news/rss.xml

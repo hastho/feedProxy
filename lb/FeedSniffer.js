@@ -80,7 +80,7 @@ export class FeedSniffer
       const isHostOnly = !/[/?#]/.test(entry);
       const match = isHostOnly
         ? (targetHost === entry || targetHost.endsWith('.' + entry))
-        : target.startsWith(entry);
+        : (target === entry || /^[/?#]/.test(target.slice(entry.length)) && target.startsWith(entry));
 
       if (match) return elem;
     }
@@ -115,15 +115,25 @@ export class FeedSniffer
     }
   }
 
-  // feed for a section page (not the home page), only from hint table entries with "{path}"
+  // feed for a section page (not the home page): from hint table entries with "{path}",
+  // or from entries with a path and a fixed feed URL, for exactly that page (not the articles below it)
   sectionFeed()
   {
     if (!FeedSniffer.isSectionUrl(this.url)) return null;
 
     const elem = this.findHint(this.url);
-    if (elem && elem.feedUrl.includes('{path}'))
+    if (!elem) return null;
+
+    if (elem.feedUrl.includes('{path}'))
     {
       return FeedSniffer.expandFeedUrl(elem.feedUrl, this.url);
+    }
+
+    const strip = (u) => u.trim().replace(/^[a-z]+:\/\//i, '').replace(/^www\./i, '').replace(/\/+$/, '').toLowerCase();
+    const entry = strip(elem.url);
+    if (/[/?#]/.test(entry) && strip(this.url) === entry)
+    {
+      return elem.feedUrl;
     }
     return null;
   }
