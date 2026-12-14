@@ -17,7 +17,9 @@ export class BaseV
    */
   HTML2Text(str)
   {
-    str = String(str || '').replace(/(<([^>]+)>)/gi, "");
+    // style and script blocks go with their content (Wikipedia feeds carry <style> in their summaries)
+    str = String(str || '').replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+    str = str.replace(/(<([^>]+)>)/gi, "");
     str = this.escapeHtml(str);
     str = this.transformEncoding(str);
 
@@ -350,7 +352,8 @@ export class BaseV
         rsaquo: '>',
         hellip: '...',
         euro: 'EUR',
-        minus: '-'
+        minus: '-',
+        shy: ''     // soft hyphens (de.wikipedia) are only line break hints, old browsers show them as '-'
       }
     }
 
@@ -370,7 +373,7 @@ export class BaseV
           {
             if (this.prefs.encodingUseOlderHTMLEntities)
             {
-              ent = (entityGeosPatchTable[ent]) ? entityGeosPatchTable[ent] : '&'+ent+';';
+              ent = Object.hasOwn(entityGeosPatchTable, ent) ? entityGeosPatchTable[ent] : '&'+ent+';';
             }
             else
             {
