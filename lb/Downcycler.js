@@ -150,6 +150,14 @@ export class Downcycler
       const src = (img.getAttribute('src') || '').split(/[?#]/)[0];
       if (/\.svg$/i.test(src)) img.remove();
     });
+
+    // language switchers (Wikipedia lists 300+ languages, mostly in scripts Latin-1 can't show)
+    doc.querySelectorAll('ul, ol').forEach((list) =>
+    {
+      const items = Array.from(list.children).filter(li => li.tagName === 'LI');
+      const langItems = items.filter(li => li.querySelector('a[hreflang]'));
+      if (list.isConnected && (items.length >= 5) && (langItems.length >= items.length * 0.8)) list.remove();
+    });
   }
 
   // <picture> is removed by default - keep its fallback <img> though

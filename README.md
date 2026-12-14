@@ -81,9 +81,12 @@ For sites whose homepage doesn't announce its feed, or announces the wrong one:
 service,url,feedUrl
 heise online,heise.de,https://www.heise.de/rss/heise-atom.xml
 Tagesschau,tagesschau.de,https://www.tagesschau.de{path}/index~rss2.xml
+BBC Business,bbc.com/business,https://feeds.bbci.co.uk/news/business/rss.xml
 ```
 
 `url` is matched against the host name (sub domains included). `{path}` in `feedUrl` is replaced by the path of the requested page, so section pages like `/inland` use their own feed.
+
+A `url` with a path matches that path and everything below it, in whole path segments (`bbc.com/news` doesn't match `bbc.com/newsround`). With a fixed `feedUrl` (no `{path}`) such a row is used for exactly that page only, so articles below it (`/business/articles/…`) still open as articles. Rows are checked top to bottom, so put rows with a path before a row for the whole host.
 
 ## Security
 
