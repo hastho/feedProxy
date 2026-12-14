@@ -20,3 +20,5 @@ BBC Future Planet,bbc.com/future-planet,https://feeds.bbci.co.uk/news/science_an
 BBC Science,bbc.com/innovation/science,https://feeds.bbci.co.uk/news/science_and_environment/rss.xml
 BBC,bbc.com,https://feeds.bbci.co.uk/news/rss.xml
 BBC UK,bbc.co.uk,https://feeds.bbci.co.uk/news/rss.xml
+Wikipedia,en.wikipedia.org,https://en.wikipedia.org/w/api.php?action=featuredfeed&feed=featured&feedformat=atom
+Wikipedia DE,de.wikipedia.org,https://de.wikipedia.org/w/api.php?action=featuredfeed&feed=featured&feedformat=atom

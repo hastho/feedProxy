@@ -12,7 +12,7 @@ export class FeedReader
     }
 
     const buf = Buffer.from(await res.arrayBuffer());
-    const xml = tools.decodeText(buf, res.headers.get('content-type'));
+    const xml = FeedReader.stripStyleBlocks(tools.decodeText(buf, res.headers.get('content-type')));
 
     // the extractor normalises links, which breaks URLs that keep a path in the query string
     // (WoltLab: index.php?thread/123-title/ becomes index.php?thread%2F123-title%2F=), so keep the original
@@ -30,6 +30,15 @@ export class FeedReader
     }
 
     return feed;
+  }
+
+  // style and script blocks inside entry HTML, raw (CDATA) or entity-escaped, go with their content:
+  // the extractor strips only the tags, so their CSS would end up in the summaries (Wikipedia)
+  static stripStyleBlocks(xml)
+  {
+    return xml
+      .replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+      .replace(/&lt;(style|script)\b[\s\S]*?&lt;\/\1\s*&gt;/gi, '');
   }
 
   // the feed entry linking to url (same host and path, query and protocol ignored)

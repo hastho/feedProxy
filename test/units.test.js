@@ -295,3 +295,29 @@ test('hint rows with a path and a fixed feed apply to exactly that page, prefixe
   assert.equal(new FeedSniffer('https://www.bbc.com', null, table).findHint('https://www.bbc.com').feedUrl,
                'https://feeds.example/news/rss.xml');
 });
+
+test('feed texts lose style and script blocks with their content', () =>
+{
+  const v = new BaseV({ encodingUTF8toAsciiAndEntities: true, encodingUseOlderHTMLEntities: true });
+  assert.equal(v.HTML2Text('Doppelkirche.<style data-mw="1">.mw-parser-output ol{margin:0}</style> Mehr<script>x()</script>'),
+               'Doppelkirche. Mehr');
+  assert.equal(v.transformEncoding('Doppel\u00adkirche'), 'Doppelkirche'); // soft hyphens dropped
+});
+
+test('feed XML loses style blocks inside entry HTML, raw and escaped', () =>
+{
+  const xml = '<summary type="html">Kirche.&lt;style data-mw="1"&gt;.mw-parser-output ol{margin:0}&lt;/style&gt; Mehr</summary>' +
+              '<description><![CDATA[Text<style>p{x:y}</style> Ende]]></description>';
+  assert.equal(FeedReader.stripStyleBlocks(xml),
+               '<summary type="html">Kirche. Mehr</summary><description><![CDATA[Text Ende]]></description>');
+});
+
+test('language switcher lists are removed, ordinary lists stay', () =>
+{
+  const langs = ['de', 'fr', 'es', 'it', 'nl', 'pl'].map(l => `<li><a href="https://${l}.example.org/" hreflang="${l}">${l}</a></li>`).join('');
+  const html = `<html><body><ul id="langs">${langs}</ul><ul id="plain"><li><a href="/a">A</a></li><li>B</li><li>C</li><li>D</li><li>E</li></ul></body></html>`;
+  const doc = new JSDOM(html).window.document;
+  new Downcycler('https://example.org/', doc, {}).removeClutter(doc);
+  assert.equal(doc.getElementById('langs'), null);
+  assert.ok(doc.getElementById('plain'));
+});
